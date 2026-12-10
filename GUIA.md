@@ -91,3 +91,6 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 - Foto: dois botões (📷 Tirar foto / 🖼️ Da galeria) com prévia; a galeria funciona no celular.
 - Posto sem preço mostra "≈ R$ x" = mediana da última pesquisa ANP da cidade (90 dias) ou do estado (45 dias, mín. 3 postos). Só referência; não entra no ranking nem no menor preço.
 - Leitura da placa: Diesel S500/comum → "diesel".
+
+## v11
+- `/api/interno/cidade` devolve todos os postos (sem preço = null) e a referência ANP, para o Fin.AI desenhar todos no mapa.

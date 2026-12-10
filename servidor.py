@@ -646,9 +646,13 @@ async def interno(req):
         d = precos.listar_cidade(ibge, req.query.get("produto", "gasolina"), contar_aparicao=False)
     except ValueError as e:
         return _erro(str(e))
-    return _json({"cidade": d["cidade"], "ultima": d["ultima"], "postos": [
-        {k: x[k] for k in ("id", "nome", "bandeira", "endereco", "bairro", "lat", "lng", "preco", "dia", "fonte", "selo")}
-        for x in d["postos"] if x["preco"] is not None and x["dias"] <= 14]})
+    # todos os postos da cidade (o Fin.AI mostra no mapa mesmo sem preço); preço só se tiver até 14 dias
+    def _p(x):
+        v = {k: x[k] for k in ("id", "nome", "bandeira", "endereco", "bairro", "lat", "lng", "preco", "dia", "fonte", "selo")}
+        if x["preco"] is None or x["dias"] > 14:
+            v.update(preco=None, dia=None, fonte=None, selo="")
+        return v
+    return _json({"cidade": d["cidade"], "ultima": d["ultima"], "referencia": d.get("referencia"), "postos": [_p(x) for x in d["postos"]]})
 
 
 # ------------------------------------------------------------------ arquivos
