@@ -10,7 +10,7 @@ import banco
 log = logging.getLogger("qp")
 PERMITIDOS = {"www.gov.br", "raw.githubusercontent.com", "brasilapi.com.br", "api.heigit.org", "router.project-osrm.org",
               "challenges.cloudflare.com", "api.brevo.com", "api.resend.com", "generativelanguage.googleapis.com",
-              "aiplatform.googleapis.com", "api.pwnedpasswords.com", "nominatim.openstreetmap.org", "gravatar.com"}
+              "aiplatform.googleapis.com", "api.pwnedpasswords.com", "nominatim.openstreetmap.org", "overpass-api.de", "gravatar.com"}
 _mem = {}
 
 

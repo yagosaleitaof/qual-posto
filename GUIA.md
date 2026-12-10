@@ -94,3 +94,7 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 
 ## v11
 - `/api/interno/cidade` devolve todos os postos (sem preço = null) e a referência ANP, para o Fin.AI desenhar todos no mapa.
+
+## v12
+- Tela principal sem os botões por combustível: `GET /api/cidade/{ibge}?produto=todos` (`precos.listar_tudo`) traz todos os postos com todos os combustíveis (preço, data, fonte; vazio = "não informado"; GNV só se houver) e o resumo "menor" por combustível. Card: `ui.cartaoPostoTudo`.
+- Localização dos postos (`geo.localizar_posto`): OpenStreetMap pelo nome (Overpass, cache 30 dias) → endereço (Pelias/Nominatim) → só a rua → aproximado no centro da cidade (`geo='aprox'`, avisado no mapa). Refaz os que falharam em versões antigas. Abrir uma cidade com posto sem local acorda a rodada na hora.

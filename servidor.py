@@ -319,6 +319,8 @@ def cidade(req, s, _):
     _pesquisa_sessao(req)
     ibge = int(req.match_info["ibge"])
     geo.pedir_cidade(ibge)
+    if req.query.get("produto") == "todos":
+        return precos.listar_tudo(ibge)
     return precos.listar_cidade(ibge, req.query.get("produto", "gasolina"))
 
 
@@ -735,7 +737,12 @@ async def tarefas():
             banco.ex("DELETE FROM auditoria WHERE quando<?", agora - 400 * 86400)
             banco.ex("DELETE FROM cache WHERE chave LIKE 'nota:%' AND ts<?", agora - 120 * 86400)
             banco.ajuste_set("limpeza_em", str(agora))
-        await asyncio.sleep(120)
+        ev = geo.acordador()  # alguém abriu uma cidade com posto sem local: roda logo, sem esperar 2 min
+        try:
+            await asyncio.wait_for(ev.wait(), 30 if geo._fila_geo else 120)
+        except asyncio.TimeoutError:
+            pass
+        ev.clear()
 
 
 # ------------------------------------------------------------------ app

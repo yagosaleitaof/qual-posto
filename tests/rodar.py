@@ -94,6 +94,9 @@ class Http:
                 Image.new("RGB", (300, 200), (200, 30, 30)).save(b, "PNG")
                 return Resp(200, dados=b.getvalue(), texto="")
             return Resp(404, texto="")
+        if "overpass-api.de" in url:
+            return Resp(200, {"elements": [{"type": "node", "lat": -5.6, "lon": -36.9, "tags": {"amenity": "fuel", "name": "Posto Três"}},
+                                           {"type": "way", "center": {"lat": -5.59, "lon": -36.89}, "tags": {"amenity": "fuel", "brand": "Shell"}}]})
         if "nominatim.openstreetmap.org" in url:
             return Resp(200, [{"lat": "-5.5770", "lon": "-36.9140"}] if "Rua" in params.get("q", "") else [])
         if "router.project-osrm.org" in url:
@@ -529,10 +532,25 @@ async def principal():
         geo.pedir_cidade(2400208)
         await geo.trabalhar_geo(http)
         g = {r["cnpj"]: (r["geo"], r["lat"]) for r in banco.q("SELECT cnpj, geo, lat FROM postos WHERE cidade=2400208")}
-        checa(g[CNPJ_A][0] == "nom" and g[CNPJ_A][1] == -5.577 and g["22333444000181"][0] == "falhou:nom",
-              f"sem chave HeiGIT: endereço vira coordenada pelo Nominatim; o que não acha fica marcado ({g})")
+        checa(g[CNPJ_A][0] == "nom" and g[CNPJ_A][1] == -5.577, f"sem chave HeiGIT: endereço vira coordenada pelo Nominatim ({g})")
+        checa(g["33444555000181"] == ("osm", -5.6), f"posto achado no OpenStreetMap pelo nome ({g})")
+        checa(g["22333444000181"][0] == "aprox" and g["22333444000181"][1] is not None, f"sem endereço achado: ponto aproximado na cidade ({g})")
+        checa(geo._sem_numero("Avenida Luiz Gonzaga, 464") == "Avenida Luiz Gonzaga", "endereço sem o número para tentar só a rua")
+        banco.ex("UPDATE postos SET geo='falhou:nom', lat=NULL WHERE cnpj=?", CNPJ_A)
+        geo.pedir_cidade(2400208)
+        await geo.trabalhar_geo(http)
+        checa(banco.q1("SELECT geo FROM postos WHERE cnpj=?", CNPJ_A)["geo"] == "nom", "o que falhou em versão antiga é tentado de novo")
         s, j, _ = await a.get("/api/cidade/2400208?produto=gnv")
         checa(any(x["lat"] and x["preco"] is None for x in j["postos"]), "posto sem preço vem com localização para o mapa")
+        s, j, _ = await a.get("/api/cidade/2400208?produto=todos")
+        prods = [r["produto"] for r in j["produtos"]]
+        checa(s == 200 and prods[:5] == ["gasolina", "aditivada", "etanol", "diesel_s10", "diesel"] and "gnv" not in prods,
+              f"lista única: todos os combustíveis no cartão, GNV só se houver ({prods})")
+        p0 = j["postos"][0]
+        checa(set(p0["combustiveis"]) == set(prods) and p0["combustiveis"]["gasolina"] and "dia" in p0["combustiveis"]["gasolina"]
+              and any(v is None for x in j["postos"] for v in x["combustiveis"].values()),
+              "cada posto traz preço e data por combustível; o que falta vem vazio (não informado)")
+        checa(len(j["postos"]) == j["total"] and all("geo_aprox" in x for x in j["postos"]), "todos os postos da cidade aparecem, com o tipo de localização")
 
         # --- ranking
         s, j, _ = await z.get("/api/ranking?periodo=mes&escopo=brasil")

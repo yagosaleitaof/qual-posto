@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import config
 
 PRODUTOS = {"gasolina": "Gasolina comum", "aditivada": "Gasolina aditivada", "etanol": "Etanol",
-            "diesel_s10": "Diesel S10", "diesel": "Diesel", "gnv": "GNV"}
+            "diesel_s10": "Diesel S10", "diesel": "Diesel S500", "gnv": "GNV"}
 ANP_PRODUTO = {"GASOLINA": "gasolina", "GASOLINA ADITIVADA": "aditivada", "ETANOL": "etanol", "DIESEL S10": "diesel_s10",
                "DIESEL": "diesel", "GNV": "gnv"}
 FAIXA = {"gnv": (2.0, 12.0)}  # preço por litro (m³ no GNV) aceito; fora disso é erro de digitação

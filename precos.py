@@ -82,7 +82,8 @@ def _pub_posto(p, pr, nt, hoje):
             "endereco": p.get("endereco") or "", "bairro": p.get("bairro") or "", "lat": p.get("lat"), "lng": p.get("lng"),
             "preco": pr["preco"] if pr else None, "dia": pr["dia"] if pr else None, "dias": dias,
             "fonte": pr["fonte"] if pr else None, "selo": selo(pr), "preco_id": pr["id"] if pr else None,
-            "nota": nt[0] if nt else None, "avaliacoes": nt[1] if nt else 0, "verificado": bool(p.get("conta"))}
+            "nota": nt[0] if nt else None, "avaliacoes": nt[1] if nt else 0, "verificado": bool(p.get("conta")),
+            "geo_aprox": p.get("geo") == "aprox"}
 
 
 def cidade_info(ibge):
@@ -124,6 +125,71 @@ def listar_cidade(ibge, produto="gasolina", hoje=None, contar_aparicao=True):
             "referencia": referencia(c, produto, pr, hoje) if len(com) < len(itens) else None,
             "menor": min(base) if base else None, "media": round(statistics.mean(base), 3) if base else None,
             "postos": itens, "total": len(itens), "com_preco": len(com),
+            "patrocinados": anuncios.destaques(c, itens, hoje), "banners": anuncios.banners(c, hoje)}
+
+
+ORDEM_LISTA = ("gasolina", "aditivada", "etanol", "diesel_s10", "diesel", "gnv")
+_ref_cache = {}
+
+
+def _ref(c, produto, pr, hoje):
+    k = (c["ibge"], produto, hoje.isoformat())
+    if k not in _ref_cache:
+        if len(_ref_cache) > 2000:
+            _ref_cache.clear()
+        _ref_cache[k] = referencia(c, produto, pr, hoje)
+    return _ref_cache[k]
+
+
+def listar_tudo(ibge, hoje=None, contar_aparicao=True):
+    """Todos os postos da cidade com todos os combustíveis no mesmo cartão (preço, data e de onde veio).
+    GNV só entra se algum posto da cidade tiver. Ordem: gasolina comum mais barata (atualizada há até 3 dias primeiro),
+    depois quem tem outro combustível com preço, depois os sem preço."""
+    hoje = hoje or _hoje()
+    c = cidade_info(ibge)
+    postos = banco.q("SELECT * FROM postos WHERE cidade=? AND ativo=1", c["ibge"])
+    ids = [p["id"] for p in postos]
+    por = {pr: atuais(ids, pr, hoje) for pr in ORDEM_LISTA}
+    mostrar = [pr for pr in ORDEM_LISTA if pr != "gnv" or por["gnv"]]
+    nt = notas(ids)
+    itens = []
+    for p in postos:
+        x = _pub_posto(p, por["gasolina"].get(p["id"]), nt.get(p["id"]), hoje)
+        comb = {}
+        for pr in mostrar:
+            r = por[pr].get(p["id"])
+            comb[pr] = None if not r else {"preco": r["preco"], "dia": r["dia"], "dias": (hoje - date.fromisoformat(r["dia"])).days,
+                                           "fonte": r["fonte"], "selo": selo(r), "preco_id": r["id"]}
+        x["combustiveis"] = comb
+        x["ultimo"] = max((v["dia"] for v in comb.values() if v), default=None)
+        itens.append(x)
+
+    def chave(x):
+        g = x["combustiveis"].get("gasolina")
+        outros = [v["preco"] for v in x["combustiveis"].values() if v]
+        if g:
+            return (0 if g["dias"] <= FRESCO_DIAS else 1, g["preco"], -(x["nota"] or 0), x["nome"])
+        return (2, 0, 0, x["nome"]) if outros else (3, 0, 0, x["nome"])
+    itens.sort(key=chave)
+    resumo = []
+    for pr in mostrar:
+        vals = [v["preco"] for v in (x["combustiveis"][pr] for x in itens) if v]
+        fres = [v["preco"] for v in (x["combustiveis"][pr] for x in itens) if v and v["dias"] <= FRESCO_DIAS]
+        base = fres or vals
+        resumo.append({"produto": pr, "nome": PRODUTOS[pr], "menor": min(base) if base else None,
+                       "media": round(statistics.mean(base), 3) if base else None, "com_preco": len(vals),
+                       "ref": _ref(c, pr, por[pr], hoje) if len(vals) < len(itens) else None})
+    ultima = max((x["ultimo"] for x in itens if x["ultimo"]), default=None)
+    tem_hoje = any(v and v["dia"] == hoje.isoformat() and v["fonte"] != "anp" for x in itens for v in x["combustiveis"].values())
+    if contar_aparicao:
+        for x in itens[:30]:
+            banco.contar("aparicao", x["id"], hoje)
+    import anuncios
+    return {"cidade": c, "hoje": hoje.isoformat(), "tem_hoje": tem_hoje, "ultima": ultima, "ultima_br": br_data(ultima) if ultima else "",
+            "aviso": None if tem_hoje else (f"Nenhum preço de hoje informado nesta cidade. Última atualização: {br_data(ultima)}."
+                                            if ultima else "Ainda não há preço informado nesta cidade. Seja o primeiro a informar."),
+            "produtos": resumo, "postos": itens, "total": len(itens),
+            "com_preco": sum(1 for x in itens if x["ultimo"]),
             "patrocinados": anuncios.destaques(c, itens, hoje), "banners": anuncios.banners(c, hoje)}
 
 

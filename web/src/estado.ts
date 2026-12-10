@@ -69,5 +69,5 @@ export function antiRobo(caixa: HTMLElement): { token(): string; reset(): void }
 }
 
 export const PRODUTOS: [string, string][] = [["gasolina", "Gasolina"], ["aditivada", "Aditivada"], ["etanol", "Etanol"],
-  ["diesel_s10", "Diesel S10"], ["diesel", "Diesel"], ["gnv", "GNV"]];
+  ["diesel_s10", "Diesel S10"], ["diesel", "Diesel S500"], ["gnv", "GNV"]];
 export const nomeProduto = (p: string): string => E.pub?.produtos[p] || p;

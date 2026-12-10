@@ -25,37 +25,128 @@ _fila_geo = []          # cidades abertas recentemente (para geocodificar os pos
 _fila_cnpj = []
 
 
+_acordar = None  # asyncio.Event: acorda a rodada de geocodificação quando alguém abre uma cidade
+
+
+def acordador():
+    global _acordar
+    if _acordar is None:
+        _acordar = asyncio.Event()
+    return _acordar
+
+
 def pedir_cidade(ibge):
+    if not banco.q1("SELECT 1 FROM postos WHERE cidade=? AND ativo=1 AND lat IS NULL AND COALESCE(geo,'') NOT IN ('falhou','manual') LIMIT 1", ibge):
+        return
     if ibge not in _fila_geo:
         _fila_geo.append(ibge)
         del _fila_geo[:-50]
+        if _acordar is not None:
+            _acordar.set()
 
 
 URL_NOMINATIM = "https://nominatim.openstreetmap.org/search"
+URL_OVERPASS = "https://overpass-api.de/api/interpreter"
+_PALAVRAS_VAZIAS = {"posto", "postos", "ltda", "comercial", "comercio", "combustivel", "combustiveis", "de", "do", "da", "dos", "das",
+                    "e", "me", "epp", "eireli", "auto", "derivados", "petroleo", "servicos", "rede", "filial", "sa", "s/a", "abastecimento"}
 
 
-async def _nominatim(http, p, c):
-    """Sem a chave da HeiGIT: Nominatim (OpenStreetMap), grátis, no máximo 1 pedido por segundo (regra deles)."""
-    end = re.sub(r"\b(s/?n|km\s*\d+[\d,.]*)\b", "", p["endereco"], flags=re.I).strip(" ,")
-    txt = f"{end}, {c['nome']}, {c['uf']}, Brasil"
+def _palavras(t):
+    from util import sem_acento
+    return {w for w in re.findall(r"[a-z0-9]+", sem_acento(t or "").lower()) if len(w) >= 4 and w not in _PALAVRAS_VAZIAS}
+
+
+async def _nom(http, txt, c, raio=25):
     j = await externo.buscar(http, "nom:" + txt[:150], 180 * 86400, URL_NOMINATIM,
                              {"q": txt, "format": "jsonv2", "limit": 1, "countrycodes": "br"},
                              {"User-Agent": f"{config.SITE_NOME} ({config.SITE_URL})", "Accept-Language": "pt-BR"})
-    await asyncio.sleep(1.1)
+    await asyncio.sleep(1.1)  # regra do Nominatim: no máximo 1 pedido por segundo
     try:
         lat, lng = float(j[0]["lat"]), float(j[0]["lon"])
     except (TypeError, KeyError, IndexError, ValueError):
         return None
-    if hav((lat, lng), (c["lat"], c["lng"])) > 25:  # caiu em outra cidade
+    if hav((lat, lng), (c["lat"], c["lng"])) > raio:  # caiu em outra cidade
         return None
     return round(lat, 6), round(lng, 6)
+
+
+async def postos_osm(http, c):
+    """Postos (amenity=fuel) do OpenStreetMap perto do centro da cidade. Cache de 30 dias."""
+    q = (f'[out:json][timeout:25];(node["amenity"="fuel"](around:12000,{c["lat"]},{c["lng"]});'
+         f'way["amenity"="fuel"](around:12000,{c["lat"]},{c["lng"]}););out center 150;')
+    j = await externo.buscar(http, f"osmfuel:{c['ibge']}", 30 * 86400, URL_OVERPASS, {"data": q},
+                             {"User-Agent": f"{config.SITE_NOME} ({config.SITE_URL})"})
+    out = []
+    for e in (j or {}).get("elements", []) if isinstance(j, dict) else []:
+        t = e.get("tags") or {}
+        lat, lng = e.get("lat") or (e.get("center") or {}).get("lat"), e.get("lon") or (e.get("center") or {}).get("lon")
+        if lat and lng:
+            out.append({"lat": round(float(lat), 6), "lng": round(float(lng), 6),
+                        "palavras": _palavras(" ".join(str(t.get(k, "")) for k in ("name", "brand", "operator", "addr:street")))})
+    return out
+
+
+def casar_osm(p, osm):
+    """O ponto do OSM cujo nome/marca tem palavra em comum com o nome do posto (só se for um único)."""
+    w = _palavras(f"{p.get('fantasia') or ''} {p.get('razao') or ''}")
+    if not w:
+        return None
+    achados = [o for o in osm if o["palavras"] & w]
+    return (achados[0]["lat"], achados[0]["lng"]) if len(achados) == 1 else None
+
+
+def _sem_numero(end):
+    end = re.sub(r"\b(s/?n|km\s*\d+[\d,.]*)\b", "", end or "", flags=re.I)
+    return re.sub(r",?\s*\d+[a-z]?\s*$", "", end.strip(" ,"), flags=re.I).strip(" ,")
+
+
+def aproximado(p, c):
+    """Sem endereço achado: perto do centro da cidade (espalhado pelo id, ~300 m), marcado como aproximado."""
+    import math
+    a = (p["id"] * 2.399963) % (2 * math.pi)
+    r = 0.0012 + (p["id"] % 7) * 0.0004
+    return round(c["lat"] + r * math.sin(a), 6), round(c["lng"] + r * math.cos(a), 6)
+
+
+async def _nominatim(http, p, c):
+    """Sem a chave da HeiGIT: Nominatim (OpenStreetMap), grátis. Tenta o endereço inteiro e depois só a rua."""
+    end = re.sub(r"\b(s/?n|km\s*\d+[\d,.]*)\b", "", p["endereco"], flags=re.I).strip(" ,")
+    ll = await _nom(http, f"{end}, {c['nome']}, {c['uf']}, Brasil", c)
+    if ll:
+        return ll, "nom"
+    rua = _sem_numero(p["endereco"])
+    if rua and rua != end:
+        ll = await _nom(http, f"{rua}, {c['nome']}, {c['uf']}, Brasil", c)
+        if ll:
+            return ll, "nom-rua"
+    return None, ""
+
+
+async def localizar_posto(http, p, c, osm=None):
+    """Ordem: posto no OpenStreetMap (pelo nome) → endereço (Pelias com a chave, ou Nominatim) → rua → aproximado."""
+    if osm:
+        ll = casar_osm(p, osm)
+        if ll:
+            return ll, "osm"
+    if p.get("endereco"):
+        if config.ORS_CHAVE:
+            ll = await geocodar_posto(http, p, c)
+            if ll:
+                return ll, "pelias"
+        ll, fonte = await _nominatim(http, p, c)
+        if ll:
+            return ll, fonte
+    if c.get("lat") and c.get("lng"):
+        return aproximado(p, c), "aprox"
+    return None, "falhou"
 
 
 async def geocodar_posto(http, p, c):
     if not p.get("endereco"):
         return None
     if not config.ORS_CHAVE:
-        return await _nominatim(http, p, c)
+        ll, _ = await _nominatim(http, p, c)
+        return ll
     txt = f"{p['endereco']}, {p.get('bairro') or ''}, {c['nome']}, {c['uf']}"
     j = await externo.buscar(http, "geo:" + txt[:150], 180 * 86400, URL_GEO,
                              {"text": txt, "boundary.country": "BR", "size": 1, "lang": "pt",
@@ -72,22 +163,21 @@ async def geocodar_posto(http, p, c):
 
 
 async def trabalhar_geo(http, por_vez=12):
-    """Uma rodada: coordenadas dos postos das cidades abertas e nome fantasia pela BrasilAPI."""
+    """Uma rodada: coordenadas dos postos das cidades abertas e nome fantasia pela BrasilAPI.
+    Refaz os que falharam antes (versões antigas só tentavam o endereço inteiro)."""
     feitos = 0
     while _fila_geo and feitos < por_vez:
         ibge = _fila_geo[0]
         c = banco.q1("SELECT * FROM cidades WHERE ibge=?", ibge)
-        # 'falhou:nom' = o Nominatim não achou; com a chave da HeiGIT configurada, tenta de novo por ela
-        ps = banco.q("SELECT * FROM postos WHERE cidade=? AND ativo=1 AND (geo='' OR geo IS NULL" +
-                     (" OR geo='falhou:nom'" if config.ORS_CHAVE else "") + ") LIMIT ?", ibge, por_vez - feitos)
+        ps = banco.q("SELECT * FROM postos WHERE cidade=? AND ativo=1 AND (geo='' OR geo IS NULL OR geo LIKE 'falhou:%' OR "
+                     "(lat IS NULL AND geo NOT IN ('falhou', 'manual'))) LIMIT ?", ibge, por_vez - feitos)
         if not ps or not c:
             _fila_geo.pop(0)
             continue
+        osm = await postos_osm(http, c) if c.get("lat") else []
         for p in ps:
-            ll = await geocodar_posto(http, p, c)
-            fonte = "pelias" if config.ORS_CHAVE else "nom"
-            banco.ex("UPDATE postos SET lat=?, lng=?, geo=? WHERE id=?", ll[0] if ll else None, ll[1] if ll else None,
-                     fonte if ll else f"falhou:{fonte}", p["id"])
+            ll, fonte = await localizar_posto(http, p, c, osm)
+            banco.ex("UPDATE postos SET lat=?, lng=?, geo=? WHERE id=?", ll[0] if ll else None, ll[1] if ll else None, fonte, p["id"])
             feitos += 1
             if not p.get("fantasia") and p["cnpj"] not in _fila_cnpj:
                 _fila_cnpj.append(p["cnpj"])

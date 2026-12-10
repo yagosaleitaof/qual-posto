@@ -3,7 +3,7 @@ export interface Anuncio { id: number; tipo: string; titulo: string; texto: stri
 export interface PostoLista {
   id: number; nome: string; razao: string; bandeira: string; endereco: string; bairro: string; lat: number | null; lng: number | null;
   preco: number | null; dia: string | null; dias: number | null; fonte: string | null; selo: string; preco_id: number | null;
-  nota: number | null; avaliacoes: number; verificado: boolean; anuncio?: Anuncio;
+  nota: number | null; avaliacoes: number; verificado: boolean; anuncio?: Anuncio; geo_aprox?: boolean;
 }
 export interface ListaCidade {
   cidade: Cidade; produto: string; produto_nome: string; hoje: string; tem_hoje: boolean; ultima: string | null; ultima_br: string;
@@ -34,4 +34,13 @@ export interface ControleMapa {
   tirar(id: string): void; enquadrar(pts: [number, number][]): void; focar(la: number, lo: number, z?: number): void;
   abrir(id: string): void; voceAqui(la: number, lo: number): void; ajustar(): void;
   pino(la: number, lo: number, aoMover: (la: number, lo: number) => void): void;
+}
+
+export interface PrecoComb { preco: number; dia: string; dias: number; fonte: string; selo: string; preco_id: number }
+export interface PostoTudo extends PostoLista { combustiveis: Record<string, PrecoComb | null>; ultimo: string | null }
+export interface ResumoComb { produto: string; nome: string; menor: number | null; media: number | null; com_preco: number;
+  ref: { preco: number; texto: string } | null }
+export interface ListaTudo {
+  cidade: Cidade; hoje: string; tem_hoje: boolean; ultima: string | null; ultima_br: string; aviso: string | null;
+  produtos: ResumoComb[]; postos: PostoTudo[]; total: number; com_preco: number; patrocinados: PostoTudo[]; banners: Anuncio[];
 }

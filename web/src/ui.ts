@@ -2,7 +2,7 @@
 import { get, post } from "./api";
 import { add, botao, el, estrelas, limpar, link, litro, quando } from "./dom";
 import { E, PRODUTOS, setProduto } from "./estado";
-import type { Anuncio, Cidade, PostoLista } from "./tipos";
+import type { Anuncio, Cidade, PostoLista, PostoTudo, ResumoComb } from "./tipos";
 
 export function chipsProduto(aoMudar: (p: string) => void, atual = E.produto): HTMLElement {
   const box = el("div", "chips", null, { role: "tablist", "aria-label": "Combustível" });
@@ -138,4 +138,32 @@ export function grafico(series: { nome: string; pts: [string, number][]; cor: st
 export function cabecalho(titulo: string, sub?: string, ...acoes: HTMLElement[]): HTMLElement {
   return add(el("div", "cab"), add(el("div", "cab-txt"), el("h1", null, titulo), sub ? el("p", "sub", sub) : null),
     acoes.length ? add(el("div", "cab-acoes"), ...acoes) : null);
+}
+
+// Cartão com todos os combustíveis do posto: nome, valor e data um abaixo do outro; "não informado" quando falta.
+export function cartaoPostoTudo(p: PostoTudo, ir: (id: number) => void, resumo: ResumoComb[], cidade?: string, pos?: number): HTMLElement {
+  const c = el("article", "posto tudo" + (p.anuncio ? " patro" : ""), null, { tabindex: "0" });
+  c.addEventListener("click", () => ir(p.id));
+  c.addEventListener("keydown", (e) => { if (e.key === "Enter") ir(p.id); });
+  const t = add(el("div", "p-nome"), pos ? el("span", "pos", String(pos)) : null, p.nome);
+  if (p.verificado) t.appendChild(el("span", "ok", "✔", { title: "Posto verificado", "aria-label": "Posto verificado" }));
+  const sub = el("div", "p-sub");
+  if (p.anuncio) sub.appendChild(el("span", "tag patro", "Patrocinado"));
+  if (p.nota) sub.appendChild(el("span", "tag nota", estrelas(p.nota) + ` (${p.avaliacoes})`));
+  const grade = el("div", "comb-grade");
+  resumo.forEach((r) => {
+    const v = p.combustiveis[r.produto];
+    const cel = el("div", "comb" + (v ? "" : " vazio") + (v && r.menor !== null && v.preco <= r.menor + 0.0001 ? " menor" : ""));
+    cel.appendChild(el("div", "comb-nome", r.nome));
+    if (v) {
+      add(cel, el("div", "comb-preco", litro(v.preco)),
+        el("div", "comb-data" + (v.dias > 3 ? " velho" : ""), quando(v.dias, v.dia)),
+        el("div", "comb-fonte", v.fonte === "anp" ? "ANP" : v.fonte === "posto" ? "posto" : v.selo.startsWith("comprovado") ? "nota" : v.selo.startsWith("foto") ? "foto" : "usuário"));
+    } else {
+      add(cel, el("div", "comb-preco sem", "não informado"),
+        el("div", "comb-data", r.ref ? "ref. ≈ " + litro(r.ref.preco) : ""));
+    }
+    grade.appendChild(cel);
+  });
+  return add(c, t, el("div", "p-end", [p.bandeira, p.endereco, p.bairro].filter(Boolean).join(" · ")), sub, grade, botoesRota(p, cidade));
 }
