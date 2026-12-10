@@ -102,6 +102,8 @@ class Http:
             return Resp(200, {"elements": [{"type": "node", "lat": -5.6, "lon": -36.9, "tags": {"amenity": "fuel", "name": "Posto Três"}},
                                            {"type": "way", "center": {"lat": -5.59, "lon": -36.89}, "tags": {"amenity": "fuel", "brand": "Shell"}}]})
         if "nominatim.openstreetmap.org" in url:
+            if "city" in params:
+                return Resp(200, [{"lat": "-5.6400", "lon": "-36.8700"}])
             return Resp(200, [{"lat": "-5.5770", "lon": "-36.9140"}] if "Rua" in params.get("q", "") else [])
         if "router.project-osrm.org" in url:
             return Resp(200, {"routes": [{"distance": 70000, "duration": 3600,
@@ -544,6 +546,14 @@ async def principal():
         geo.pedir_cidade(2400208)
         await geo.trabalhar_geo(http)
         checa(banco.q1("SELECT geo FROM postos WHERE cnpj=?", CNPJ_A)["geo"] == "nom", "o que falhou em versão antiga é tentado de novo")
+        banco.ex("UPDATE cidades SET lat=NULL, lng=NULL WHERE ibge=2405306")
+        banco.ex("INSERT INTO postos (cnpj, razao, endereco, cidade, geo, ativo) VALUES ('99888777000181', 'POSTO ITAJA', 'RUA Q, 9', 2405306, 'falhou', 1)")
+        geo.pedir_cidade(2405306)
+        await geo.trabalhar_geo(http)
+        ci = banco.q1("SELECT lat FROM cidades WHERE ibge=2405306")
+        pi = banco.q1("SELECT geo, lat FROM postos WHERE cnpj='99888777000181'")
+        checa(ci["lat"] == -5.64 and pi["lat"] is not None and pi["geo"] != "falhou",
+              f"cidade sem coordenada: acha o centro dela e localiza os postos ({ci}, {pi})")
         import config as _cfg
         _cfg.GOOGLE_GEO_CHAVE = "gkey"
         try:

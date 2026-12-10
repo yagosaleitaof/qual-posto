@@ -36,7 +36,7 @@ def acordador():
 
 
 def pedir_cidade(ibge):
-    if not banco.q1("SELECT 1 FROM postos WHERE cidade=? AND ativo=1 AND ((lat IS NULL AND COALESCE(geo,'') NOT IN ('falhou','manual'))" +
+    if not banco.q1("SELECT 1 FROM postos WHERE cidade=? AND ativo=1 AND ((lat IS NULL AND COALESCE(geo,'') <> 'manual')" +
                     (" OR geo='aprox'" if config.GOOGLE_GEO_CHAVE else "") + ") LIMIT 1", ibge):
         return
     if ibge not in _fila_geo:
@@ -149,6 +149,27 @@ async def _google(http, txt, c):
     return round(lat, 6), round(lng, 6)
 
 
+async def coord_cidade(http, c):
+    """Centro da cidade (quando a lista de municípios veio sem): Google (com a chave) ou Nominatim."""
+    if config.GOOGLE_GEO_CHAVE:
+        j = await externo.buscar(http, f"ggeoc:{c['ibge']}", 365 * 86400, URL_GOOGLE,
+                                 {"address": f"{c['nome']} - {c['uf']}, Brasil", "region": "br", "components": "country:BR",
+                                  "key": config.GOOGLE_GEO_CHAVE})
+        try:
+            loc = j["results"][0]["geometry"]["location"]
+            return round(float(loc["lat"]), 6), round(float(loc["lng"]), 6)
+        except (TypeError, KeyError, IndexError, ValueError):
+            pass
+    j = await externo.buscar(http, f"nomc:{c['ibge']}", 365 * 86400, URL_NOMINATIM,
+                             {"city": c["nome"], "state": c["uf"], "country": "Brasil", "format": "jsonv2", "limit": 1},
+                             {"User-Agent": f"{config.SITE_NOME} ({config.SITE_URL})", "Accept-Language": "pt-BR"})
+    await asyncio.sleep(1.1)
+    try:
+        return round(float(j[0]["lat"]), 6), round(float(j[0]["lon"]), 6)
+    except (TypeError, KeyError, IndexError, ValueError):
+        return None
+
+
 async def localizar_posto(http, p, c, osm=None):
     """Ordem: posto no OpenStreetMap (pelo nome) → endereço (Pelias com a chave, ou Nominatim) → rua → aproximado."""
     if osm:
@@ -204,11 +225,20 @@ async def trabalhar_geo(http, por_vez=12):
         ibge = _fila_geo[0]
         c = banco.q1("SELECT * FROM cidades WHERE ibge=?", ibge)
         ps = banco.q("SELECT * FROM postos WHERE cidade=? AND ativo=1 AND (geo='' OR geo IS NULL OR geo LIKE 'falhou:%' OR "
-                     "(lat IS NULL AND geo NOT IN ('falhou', 'manual'))" + (" OR geo='aprox'" if config.GOOGLE_GEO_CHAVE else "") +
+                     "(lat IS NULL AND COALESCE(geo, '') <> 'manual')" + (" OR geo='aprox'" if config.GOOGLE_GEO_CHAVE else "") +
                      ") LIMIT ?", ibge, por_vez - feitos)
         if not ps or not c:
             _fila_geo.pop(0)
             continue
+        if not (c.get("lat") and c.get("lng")):  # cidade sem coordenada na lista do IBGE: busca a da cidade primeiro
+            ll = await coord_cidade(http, c)
+            log.info("geo cidade %s/%s sem coordenada: %s", c["nome"], c["uf"], "achada" if ll else "não achada")
+            if ll:
+                banco.ex("UPDATE cidades SET lat=?, lng=? WHERE ibge=?", ll[0], ll[1], ibge)
+                c = {**c, "lat": ll[0], "lng": ll[1]}
+            else:
+                _fila_geo.pop(0)
+                continue
         osm = await postos_osm(http, c) if c.get("lat") else []
         log.info("geo %s/%s: %d posto(s) a localizar, %d no OpenStreetMap", c["nome"], c["uf"], len(ps), len(osm))
         for p in ps:

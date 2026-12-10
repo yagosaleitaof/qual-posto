@@ -103,3 +103,6 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 - Google Geocoding opcional (`GOOGLE_GEO_CHAVE`): 1º passo depois do OSM (endereço, depois nome do posto); refaz os aproximados. httpx em WARNING (não registra URL com chave).
 - Banner do Fin.AI aponta para https://app.usefinai.com.br (`FIN_LINK`).
 - Log `geo ...` mostra cada posto localizado e de onde.
+
+## v14
+- Cidade sem coordenada na lista de municípios: `geo.coord_cidade` (Google/Nominatim) grava o centro e então localiza os postos. `falhou` volta a ser tentado.
