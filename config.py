@@ -60,3 +60,6 @@ def ia_ligada():
 
 # Google Geocoding API (opcional): localiza os postos pelo endereço com mais acerto. Vazio = usa só OpenStreetMap/Nominatim.
 GOOGLE_GEO_CHAVE = os.getenv("GOOGLE_GEO_CHAVE", "").strip()
+
+# Contador público no rodapé: só aparece quando as pessoas únicas dos últimos 30 dias passam deste número (número baixo espanta).
+CONTADOR_MINIMO = int(os.getenv("CONTADOR_MINIMO", "300") or 300)

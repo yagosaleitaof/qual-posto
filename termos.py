@@ -63,6 +63,9 @@ ranking ao lado do apelido. Você pode trocar ou remover em "Minha conta".</li>
 <li><b>Aparelho conectado</b>: tipo de navegador e quando entrou, para você ver e encerrar as sessões.</li>
 <li><b>Localização</b>: só se você permitir, e só no seu aparelho, para achar a cidade mais perto. Não guardamos.</li>
 <li><b>Notificações</b>: se você ativar, guardamos o endereço técnico de envio do navegador.</li></ul>
+<h2>Contador de visitas</h2><p>Contamos quantas vezes o site é aberto e quantos aparelhos diferentes o abrem por dia. Não guardamos IP nem
+identificamos ninguém: só um resumo embaralhado (que muda todo dia) fica na memória do servidor até o fim do dia, e no banco ficam apenas os totais.</p>
+<h2>Pedido de anúncio</h2><p>Quem preenche "Anuncie aqui" informa nome, empresa, cidade e um contato. Usamos só para responder sobre o anúncio.</p>
 <h2>Dos postos</h2><p>CNPJ, razão social, nome e e-mail do responsável e telefone, para conferir e falar com o posto.
 A senha fica guardada de forma que nem nós conseguimos ler.</p>
 <h2>Base legal</h2><p>Execução do serviço que você pediu (conta e alertas) e legítimo interesse (segurança e prevenção de fraude).</p>

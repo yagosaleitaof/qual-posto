@@ -24,7 +24,7 @@ export interface PostoDetalhe {
   minha_avaliacao: { nota: number; atendimento: number | null; banheiro: number | null; bomba: number | null } | null; favorito: boolean;
 }
 export interface Publico {
-  site: string; turnstile: string; exige_login: boolean; produtos: Record<string, string>; contato: string;
+  site: string; turnstile: string; exige_login: boolean; produtos: Record<string, string>; contato: string; visitas?: number | null;
   eu: { id: number; rep: number; cidade: number | null; admin: boolean } | null; posto: boolean; push: string | null;
 }
 export interface Marca { id: string; lat: number; lng: number; titulo: string; texto: string; cor: string; raio?: number; dica?: string }

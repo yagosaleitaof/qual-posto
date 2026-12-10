@@ -14,6 +14,7 @@ import logging
 import os
 import re
 import time
+from datetime import timedelta
 from collections import defaultdict, deque
 
 from aiohttp import web
@@ -43,7 +44,8 @@ ESTATICOS = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.j
              "/leaflet.css": ("leaflet.css", "text/css"), "/sw.js": ("sw.js", "application/javascript"), "/tema.js": ("tema.js", "application/javascript"),
              "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
              "/icone.svg": ("icone.svg", "image/svg+xml"), "/icone-192.png": ("icone-192.png", "image/png"),
-             "/icone-512.png": ("icone-512.png", "image/png"), "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"), "/robots.txt": ("robots.txt", "text/plain")}
+             "/icone-512.png": ("icone-512.png", "image/png"), "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"), "/robots.txt": ("robots.txt", "text/plain"),
+             "/compartilhar.jpg": ("compartilhar.jpg", "image/jpeg")}
 
 
 def _csp():
@@ -185,12 +187,24 @@ def _pesquisa_sessao(req):
 
 
 # ------------------------------------------------------------------ público / entrar
+_visitas_pub = {"ts": 0.0, "n": None}
+
+
+def visitas_publicas():
+    """Pessoas únicas (soma dos dias) nos últimos 30 dias, para o rodapé; None abaixo do mínimo. Cache de 10 min."""
+    if time.time() - _visitas_pub["ts"] > 600:
+        n = banco.q1("SELECT COALESCE(SUM(n),0) n FROM estat WHERE tipo='visitante' AND ref=0 AND dia>=?",
+                     (hoje() - timedelta(days=29)).isoformat())["n"]
+        _visitas_pub.update(ts=time.time(), n=n if n >= config.CONTADOR_MINIMO else None)
+    return _visitas_pub["n"]
+
+
 @api()
 def publico(req, s, _):
     eu = _sessao(req, "u")
     u = banco.q1("SELECT id, email_h, rep, cidade FROM usuarios WHERE id=?", eu["ref"]) if eu else None
     return {"site": config.SITE_NOME, "turnstile": config.TURNSTILE_SITE, "exige_login": config.PESQUISA_EXIGE_LOGIN,
-            "produtos": PRODUTOS, "contato": config.CONTATO,
+            "produtos": PRODUTOS, "contato": config.CONTATO, "visitas": visitas_publicas(),
             "eu": {"id": u["id"], "rep": u["rep"], "cidade": u["cidade"], "admin": contas.eh_admin(u["email_h"])} if u else None,
             "posto": bool(_sessao(req, "p")), "push": push.chave_publica() if u else None}
 
@@ -580,6 +594,50 @@ def _quem(s):
     return f"admin:{s['ref']}"
 
 
+@api(escrita=True, max_kb=8, lim=(5, 3600))
+async def anuncie(req, s, c):
+    """Pedido de anúncio: fica guardado (aparece no painel do administrador) e vai por e-mail para o CONTATO.
+    O e-mail e o telefone de quem administra o site não aparecem na tela."""
+    if not await contas.turnstile_ok(_http, c.get("turnstile"), _ip(req)):
+        raise ValueError("Confirme que você não é um robô.")
+    nome, empresa = texto(c.get("nome"), 60), texto(c.get("empresa"), 80)
+    cidade, contato = texto(c.get("cidade"), 60), texto(c.get("contato"), 80)
+    tipo = c.get("tipo") if c.get("tipo") in ("posto", "empresa", "outro") else "outro"
+    msg = texto(c.get("mensagem"), 600)
+    if len(nome) < 2 or len(contato) < 6:
+        raise ValueError("Diga seu nome e um WhatsApp ou e-mail para a resposta.")
+    so_num = re.sub(r"\D", "", contato)
+    if not (re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", contato) or 10 <= len(so_num) <= 13):
+        raise ValueError("Contato inválido: use um e-mail ou um WhatsApp com DDD.")
+    banco.ex("INSERT INTO anuncie (criado, nome, empresa, cidade, contato, tipo, mensagem) VALUES (?,?,?,?,?,?,?)",
+             time.time(), nome, empresa, cidade, contato, tipo, msg)
+    if config.CONTATO:
+        try:
+            await contas.enviar_email(_http, config.CONTATO, f"Anuncie no {config.SITE_NOME}: {empresa or nome}",
+                                      f"Novo pedido de anúncio\n\nNome: {nome}\nEmpresa/posto: {empresa}\nTipo: {tipo}\nCidade: {cidade}\n"
+                                      f"Contato: {contato}\n\nMensagem:\n{msg}\n\n(Também está no painel do administrador.)")
+        except Exception as e:  # noqa: BLE001
+            log.warning("anuncie e-mail: %s", type(e).__name__)
+    return {"ok": True, "mensagem": "Recebemos! Vamos responder pelo contato que você deixou."}
+
+
+@api("a")
+def admin_acessos(req, s, _):
+    return acessos(30)
+
+
+@api("a")
+def admin_anuncie(req, s, _):
+    return {"itens": banco.q("SELECT * FROM anuncie ORDER BY criado DESC LIMIT 200")}
+
+
+@api("a", escrita=True)
+def admin_anuncie_status(req, s, c):
+    st = c.get("status") if c.get("status") in ("novo", "respondido", "fechado") else "novo"
+    banco.ex("UPDATE anuncie SET status=? WHERE id=?", st, int(c.get("id") or 0))
+    return {"ok": True}
+
+
 @api("a")
 def admin_resumo(req, s, _):
     return {**portal.admin_resumo(), "contas": portal.admin_contas(req.query.get("status", "pendente"))}
@@ -671,10 +729,48 @@ def _arquivo(nome):
     return _cache_arq[nome]
 
 
+_visitantes = {"dia": "", "vistos": set()}
+_ROBOS = re.compile(r"bot|crawl|spider|slurp|preview|facebookexternalhit|whatsapp|telegram|curl|wget|python|headless|monitor", re.I)
+
+
+def contar_acesso(req):
+    """Contador de acessos (cada abertura do site) e de visitantes únicos por dia. Não guarda IP: só um resumo
+    (hash com sal do dia) em memória, para não contar a mesma pessoa duas vezes no mesmo dia. Robôs e prévias de link ficam fora."""
+    ua = req.headers.get("User-Agent", "")
+    if not ua or _ROBOS.search(ua) or req.headers.get("Purpose") == "prefetch" or req.headers.get("Sec-Purpose", "").startswith("prefetch"):
+        return
+    dia = hoje().isoformat()
+    if _visitantes["dia"] != dia:
+        _visitantes["dia"], _visitantes["vistos"] = dia, set()
+    banco.contar("acesso", 0, dia)
+    h = hashlib.sha256(f"{dia}|{config.SEGREDO}|{_ip(req)}|{ua}".encode()).hexdigest()[:16]
+    if h not in _visitantes["vistos"] and len(_visitantes["vistos"]) < 500_000:
+        _visitantes["vistos"].add(h)
+        banco.contar("visitante", 0, dia)
+
+
+def acessos(dias=30):
+    desde = (hoje() - timedelta(days=dias - 1)).isoformat()
+    por = {}
+    for r in banco.q("SELECT dia, tipo, n FROM estat WHERE tipo IN ('acesso','visitante') AND ref=0 AND dia>=?", desde):
+        por.setdefault(r["dia"], {"acessos": 0, "visitantes": 0})["acessos" if r["tipo"] == "acesso" else "visitantes"] = r["n"]
+    linhas = [{"dia": (hoje() - timedelta(days=i)).isoformat(), **por.get((hoje() - timedelta(days=i)).isoformat(), {"acessos": 0, "visitantes": 0})}
+              for i in range(dias)]
+    soma = lambda k, n: sum(x[k] for x in linhas[:n])  # noqa: E731
+    total = banco.q1("SELECT COALESCE(SUM(n),0) n FROM estat WHERE tipo='acesso' AND ref=0")["n"]
+    return {"hoje": linhas[0], "d7": {"acessos": soma("acessos", 7), "visitantes": soma("visitantes", 7)},
+            "d30": {"acessos": soma("acessos", 30), "visitantes": soma("visitantes", 30)}, "total": total, "dias": linhas}
+
+
 async def estatico(req):
     nome, tipo = ESTATICOS.get(req.path, ESTATICOS["/"] if not req.path.startswith(("/api", "/img")) else (None, None))
     if not nome:
         raise web.HTTPNotFound()
+    if nome == "index.html" and req.method == "GET":
+        try:
+            contar_acesso(req)
+        except Exception as e:  # noqa: BLE001
+            log.info("contador: %s", type(e).__name__)
     try:
         _, dados, etag = _arquivo(nome)
     except OSError:
@@ -756,7 +852,8 @@ def criar_app(http=None, com_tarefas=True):
                      ("/api/cidade/{ibge:\\d+}", cidade), ("/api/posto/{id:\\d+}", posto_ver), ("/api/lugares", lugares),
                      ("/api/meus", meus), ("/api/eu/aparelhos", eu_aparelhos), ("/api/ranking", ranking_ver), ("/api/portal", portal_painel), ("/api/admin/estado", admin_estado),
                      ("/api/admin/resumo", admin_resumo), ("/api/admin/precos", admin_precos), ("/api/admin/anuncios", admin_anuncios),
-                     ("/api/admin/auditoria", admin_auditoria), ("/api/admin/postos", admin_postos), ("/api/interno/cidade", interno)]:
+                     ("/api/admin/auditoria", admin_auditoria), ("/api/admin/postos", admin_postos), ("/api/interno/cidade", interno),
+                     ("/api/admin/acessos", admin_acessos), ("/api/admin/anuncie", admin_anuncie)]:
         r.add_get(rota_, f)
     for rota_, f in [("/api/entrar/codigo", pedir_codigo), ("/api/entrar", entrar), ("/api/sair", sair), ("/api/eu/apagar", eu_apagar),
                      ("/api/eu/cidade", eu_cidade), ("/api/eu/foto", eu_foto), ("/api/eu/aparelhos/sair", eu_aparelhos_sair), ("/api/eu/apelido", eu_apelido), ("/api/clique", clique), ("/api/rota", rota), ("/api/informar", informar),
@@ -766,7 +863,8 @@ def criar_app(http=None, com_tarefas=True):
                      ("/api/portal/totp/iniciar", portal_totp_iniciar), ("/api/portal/totp/ativar", portal_totp_ativar),
                      ("/api/portal/precos", portal_precos), ("/api/portal/dados", portal_dados), ("/api/portal/senha", portal_senha),
                      ("/api/portal/destaque", portal_destaque), ("/api/admin/entrar", admin_entrar), ("/api/admin/conta", admin_conta),
-                     ("/api/admin/preco", admin_preco), ("/api/admin/anuncio", admin_anuncio)]:
+                     ("/api/admin/preco", admin_preco), ("/api/admin/anuncio", admin_anuncio),
+                     ("/api/anuncie", anuncie), ("/api/admin/anuncie/status", admin_anuncie_status)]:
         r.add_post(rota_, f)
     r.add_get("/r/{id:\\d+}", redirecionar)
     r.add_get("/img/a/{nome}", img_anuncio)

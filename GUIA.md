@@ -115,3 +115,14 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 
 ## v17
 - `/mapa.js?v=BUILD` (BUILD definido no build pelo esbuild): o navegador nunca usa um mapa.js antigo.
+
+## v18
+- Prévia de link (WhatsApp/redes): tags Open Graph no index.html e imagem /compartilhar.jpg (1200×630).
+
+## v19
+- "Anuncie aqui" (`#/anuncie`, `POST /api/anuncie`, tabela `anuncie`): formulário com Turnstile; vai por e-mail para `CONTATO` e fica no painel (aba Pedidos de anúncio, com link de WhatsApp/e-mail e status). Links: menu, rodapé, fim da lista e "Como funciona".
+- Contador de acessos (`contar_acesso`): cada abertura do site (index.html) e aparelhos únicos por dia (hash com sal do dia em memória, sem IP); robôs e prévias de link fora. Painel: aba Acessos (hoje, 7d, 30d, total, barras por dia).
+
+## v20
+- Anuncie aqui em formato de chat (`abrirChatAnuncie`): perguntas uma a uma, no fim Turnstile e envio para `/api/anuncie`. O cartão do fim da lista abre o chat sem sair da página.
+- Contador público no rodapé ("N visitas nos últimos 30 dias") só quando passa de `CONTADOR_MINIMO` (padrão 300).

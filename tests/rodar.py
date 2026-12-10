@@ -438,6 +438,40 @@ async def principal():
         checa(s == 200, "admin aprova o posto")
         checa(banco.q1("SELECT conta FROM postos WHERE id=?", A)["conta"], "posto marcado como verificado")
 
+        # --- anuncie aqui + contador de acessos
+        import config as _cf
+        _cf.CONTATO = "contato@teste.com"
+        s, j, _ = await a.post("/api/anuncie", {"nome": "Zé", "contato": "abc"})
+        checa(s == 400, "anuncie: contato inválido recusado")
+        s, j, _ = await a.post("/api/anuncie", {"nome": "Zé do Posto", "empresa": "Posto Sol", "tipo": "posto", "cidade": "Assú/RN",
+                                                "contato": "(84) 99999-1234", "mensagem": "Quero destaque"})
+        checa(s == 200 and "Recebemos" in j["mensagem"] and "Posto Sol" in contas.ULTIMO_EMAIL.get("contato@teste.com", ""),
+              "anuncie: pedido guardado e enviado por e-mail ao contato do site")
+        s, j, _ = await adm.get("/api/admin/anuncie")
+        checa(s == 200 and j["itens"][0]["empresa"] == "Posto Sol", "admin vê os pedidos de anúncio")
+        s, j, _ = await adm.post("/api/admin/anuncie/status", {"id": j["itens"][0]["id"], "status": "respondido"})
+        checa(banco.q1("SELECT status FROM anuncie")["status"] == "respondido", "admin marca o pedido como respondido")
+        s, j, _ = await a.get("/api/admin/anuncie")
+        checa(s in (401, 403), "pedidos de anúncio só para o admin")
+        _cf.CONTATO = ""
+        servidor._visitantes["dia"] = ""
+        nav = {"User-Agent": "Mozilla/5.0 (Android) Chrome/140"}
+        for _ in range(3):
+            await a.get("/", headers=nav)
+        await a.get("/", headers={"User-Agent": "Mozilla/5.0 (Windows) Firefox/140"})
+        await a.get("/", headers={"User-Agent": "WhatsApp/2.24"})
+        await a.get("/app.js", headers=nav)
+        s, j, _ = await adm.get("/api/admin/acessos")
+        checa(s == 200 and j["hoje"]["acessos"] == 4 and j["hoje"]["visitantes"] == 2 and len(j["dias"]) == 30,
+              f"contador: 4 aberturas de 2 aparelhos; prévia do WhatsApp e arquivos não contam ({j.get('hoje')})")
+        servidor._visitas_pub["ts"] = 0
+        s, j, _ = await a.get("/api/publico")
+        checa(j.get("visitas") is None, "contador público escondido enquanto o número é baixo")
+        _cf.CONTADOR_MINIMO, servidor._visitas_pub["ts"] = 2, 0
+        s, j, _ = await a.get("/api/publico")
+        checa(j.get("visitas") == 2, "contador público aparece ao passar o mínimo")
+        _cf.CONTADOR_MINIMO = 300
+
         # portal: entrar + ativar duas etapas
         s, j, _ = await p.post("/api/portal/entrar", {"email": "posto@exemplo.com", "senha": "errada-123456"})
         checa(s == 400 and "errados" in j["erro"], "senha errada")

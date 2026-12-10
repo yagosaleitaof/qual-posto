@@ -4,6 +4,7 @@ import { add, aviso, botao, carregando, cartao, el, limpar, litro, quando, vazio
 import { E, criarMapa, ir, preferencia, setCidade, setPreferencia } from "../estado";
 import type { Cidade, ListaTudo } from "../tipos";
 import { banner, buscaCidade, cartaoPostoTudo, corPreco } from "../ui";
+import { chamadaAnuncie } from "./anuncie";
 
 export async function pesquisa(main: HTMLElement, ibgeRota?: number): Promise<void> {
   limpar(main);
@@ -84,6 +85,7 @@ export async function pesquisa(main: HTMLElement, ibgeRota?: number): Promise<vo
     const refs = d.produtos.filter((r) => r.ref);
     if (refs.length) resultado.appendChild(el("p", "dica", "“ref. ≈” = " + refs[0].ref!.texto.replace(/^média/, "média") + " (só referência, não é o preço do posto)."));
     d.banners.slice(d.postos.length > 4 ? 1 : 0).forEach((b) => resultado.appendChild(banner(b)));
+    resultado.appendChild(chamadaAnuncie());
     resultado.appendChild(add(el("div", "cta"), el("p", null, "Viu um preço diferente? Ajude quem vem depois."),
       botao("+ Informar preço", "bt", () => ir("informar/" + d.cidade.ibge))));
   }

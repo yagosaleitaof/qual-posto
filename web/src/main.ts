@@ -2,6 +2,7 @@
 import { add, botao, el, limpar, link } from "./dom";
 import { E, carregarPublico, ir, preferencia, setPreferencia } from "./estado";
 import { admin } from "./telas/admin";
+import { anuncie } from "./telas/anuncie";
 import { conta, entrar } from "./telas/conta";
 import { informar } from "./telas/informar";
 import { pesquisa } from "./telas/pesquisa";
@@ -14,7 +15,7 @@ import { faixaInstalar, iniciarInstalar } from "./instalar";
 import { boasVindas, precisaBoasVindas } from "./boasvindas";
 
 const NAV: [string, string, string][] = [["", "⛽", "Preços"], ["rota", "🗺️", "Viagem"], ["informar", "＋", "Informar"], ["ranking", "🏆", "Ranking"], ["conta", "👤", "Conta"]];
-const ABERTAS = new Set(["entrar", "portal", "sobre"]);
+const ABERTAS = new Set(["entrar", "portal", "sobre", "anuncie"]);
 
 function montar(): HTMLElement {
   const app = document.getElementById("app") as HTMLElement;
@@ -25,13 +26,15 @@ function montar(): HTMLElement {
   const nav = el("nav", "nav-topo", null, { "aria-label": "Principal" });
   NAV.forEach(([r, , t]) => nav.appendChild(link(t, "#/" + r, "", false)));
   nav.appendChild(link("Para postos", "#/portal"));
+  nav.appendChild(link("Anuncie", "#/anuncie"));
   add(topo, marca, nav);
   const main = el("main", null, null, { id: "conteudo" });
   const baixo = el("nav", "nav-baixo", null, { "aria-label": "Atalhos" });
   NAV.forEach(([r, i, t]) => baixo.appendChild(add(link("", "#/" + r, r === "informar" ? "fab" : ""), el("span", "ic", i), el("span", null, t))));
   const rod = add(el("footer", "rodape"), el("p", null, `${E.pub?.site || ""}: catálogo gratuito de preços de combustível. Confira o preço no posto antes de abastecer.`),
-    add(el("p", null), link("Como funciona", "#/sobre"), " · ", link("Para postos", "#/portal"), " · ", link("Termos", "/termos"), " · ",
-      link("Privacidade", "/privacidade"), " · ", link("Cookies", "/cookies")));
+    add(el("p", null), link("Como funciona", "#/sobre"), " · ", link("Para postos", "#/portal"), " · ", link("📣 Anuncie aqui", "#/anuncie"), " · ", link("Termos", "/termos"), " · ",
+      link("Privacidade", "/privacidade"), " · ", link("Cookies", "/cookies")),
+    E.pub?.visitas ? el("p", "contador-pub", `👀 ${E.pub.visitas.toLocaleString("pt-BR")} visitas nos últimos 30 dias`) : null);
   add(app, topo, main, rod, baixo);
   if (!preferencia("cookies")) {
     const c = add(el("div", "cookies"), el("span", null, "Usamos só cookies essenciais (para manter você conectado). Sem rastreamento. "),
@@ -56,7 +59,7 @@ function sobre(main: HTMLElement): void {
     el("h3", null, "Ordem da lista"),
     el("p", null, "Primeiro os atualizados nos últimos 3 dias, do mais barato ao mais caro (no empate, o mais bem avaliado). Depois os mais antigos. Anúncios aparecem num bloco separado, marcados como Patrocinado, e nunca mudam a ordem."),
     el("h3", null, "É grátis?"),
-    el("p", null, "Sim, para todos. O site se paga com anúncios." + (E.pub?.contato ? ` Para anunciar: ${E.pub.contato}.` : ""))));
+    add(el("p", null), "Sim, para todos. O site se paga com anúncios. ", link("Quero anunciar", "#/anuncie"))));
 }
 
 async function rotear(main: HTMLElement): Promise<void> {
@@ -78,6 +81,7 @@ async function rotear(main: HTMLElement): Promise<void> {
       case "portal": await portal(main); break;
       case "admin": await admin(main); break;
       case "sobre": sobre(main); break;
+      case "anuncie": anuncie(main); break;
       default: ir("");
     }
   } catch (e) {

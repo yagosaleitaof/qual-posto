@@ -24,9 +24,10 @@ export async function admin(main: HTMLElement): Promise<void> {
   const abas = el("div", "alterna");
   const corpo = el("div");
   const telas: Record<string, () => Promise<void> | void> = {
-    postos: () => pendentes(corpo, r), precos: () => precos(corpo), anuncios: () => anuncios(corpo), auditoria: () => auditoria(corpo),
+    acessos: () => acessos(corpo), postos: () => pendentes(corpo, r), precos: () => precos(corpo), anuncios: () => anuncios(corpo),
+    pedidos: () => pedidos(corpo), auditoria: () => auditoria(corpo),
   };
-  [["postos", "Postos"], ["precos", "Preços"], ["anuncios", "Anúncios"], ["auditoria", "Auditoria"]].forEach(([k2, t]) => {
+  [["acessos", "Acessos"], ["postos", "Postos"], ["precos", "Preços"], ["anuncios", "Anúncios"], ["pedidos", "Pedidos de anúncio"], ["auditoria", "Auditoria"]].forEach(([k2, t]) => {
     const b = botao(t, "", () => { abas.querySelectorAll("button").forEach((x) => x.classList.remove("ativo")); b.classList.add("ativo"); telas[k2](); });
     abas.appendChild(b);
   });
@@ -121,5 +122,47 @@ async function auditoria(c: HTMLElement): Promise<void> {
   const r = await get<{ itens: { quando: number; quem: string; acao: string; alvo: string }[] }>("/api/admin/auditoria");
   const box = cartao(el("h2", null, "Últimas ações"));
   r.itens.forEach((a) => box.appendChild(el("div", "linha-adm dica", `${new Date(a.quando * 1000).toLocaleString("pt-BR")} · ${a.quem} · ${a.acao} ${a.alvo || ""}`)));
+  c.appendChild(box);
+}
+
+interface Acessos { hoje: { acessos: number; visitantes: number }; d7: { acessos: number; visitantes: number };
+  d30: { acessos: number; visitantes: number }; total: number; dias: { dia: string; acessos: number; visitantes: number }[] }
+
+async function acessos(c: HTMLElement): Promise<void> {
+  limpar(c);
+  const r = await get<Acessos>("/api/admin/acessos");
+  const k = (t: string, a: { acessos: number; visitantes: number }) =>
+    add(el("div", "kpi"), el("small", null, t), el("b", null, `${a.visitantes} pessoas`), el("small", null, `${a.acessos} acessos`));
+  c.appendChild(add(el("div", "resumo"), k("Hoje", r.hoje), k("7 dias", r.d7), k("30 dias", r.d30),
+    add(el("div", "kpi"), el("small", null, "Total desde o início"), el("b", null, `${r.total} acessos`))));
+  const max = Math.max(1, ...r.dias.map((d) => d.acessos));
+  const box = cartao(el("h2", null, "Últimos 30 dias"), el("p", "dica", "Pessoas = aparelhos diferentes no dia (sem guardar IP). Acessos = cada vez que o site foi aberto. Robôs e prévias de link não contam."));
+  r.dias.forEach((d) => {
+    const barra = el("span", "barra-acesso");
+    barra.style.width = `${Math.round((d.acessos / max) * 100)}%`;
+    box.appendChild(add(el("div", "linha-acesso"), el("span", "dia", d.dia.slice(8, 10) + "/" + d.dia.slice(5, 7)),
+      add(el("span", "trilho"), barra), el("span", "num", `${d.visitantes} · ${d.acessos}`)));
+  });
+  c.appendChild(box);
+}
+
+interface Pedido { id: number; criado: number; nome: string; empresa: string; cidade: string; contato: string; tipo: string; mensagem: string; status: string }
+
+async function pedidos(c: HTMLElement): Promise<void> {
+  limpar(c);
+  const r = await get<{ itens: Pedido[] }>("/api/admin/anuncie");
+  const box = cartao(el("h2", null, "Pedidos de anúncio"));
+  if (!r.itens.length) box.appendChild(el("p", "dica", "Nenhum pedido ainda. O formulário fica em Anuncie aqui (rodapé, menu e fim da lista de postos)."));
+  r.itens.forEach((p) => {
+    const so = p.contato.replace(/\D/g, "");
+    const whats = !p.contato.includes("@") && so.length >= 10 ? "https://wa.me/" + (so.length <= 11 ? "55" + so : so) : "";
+    const st = seletor([["novo", "Novo"], ["respondido", "Respondido"], ["fechado", "Fechado"]], p.status);
+    st.addEventListener("change", async () => { try { await post("/api/admin/anuncie/status", { id: p.id, status: st.value }); aviso("Salvo."); } catch (e) { aviso((e as Error).message, true); } });
+    const cont = whats ? el("a", null, "💬 " + p.contato, { href: whats, target: "_blank", rel: "noopener" })
+      : p.contato.includes("@") ? el("a", null, "✉️ " + p.contato, { href: "mailto:" + p.contato }) : el("span", null, p.contato);
+    box.appendChild(add(el("div", "pedido-anuncio"),
+      add(el("div"), el("b", null, `${p.empresa || p.nome}`), el("span", "dica", ` · ${p.tipo} · ${p.cidade || "—"} · ${new Date(p.criado * 1000).toLocaleString("pt-BR")}`)),
+      add(el("div"), el("span", null, p.nome + " — "), cont), p.mensagem ? el("p", "dica", p.mensagem) : null, st));
+  });
   c.appendChild(box);
 }
