@@ -94,6 +94,10 @@ class Http:
                 Image.new("RGB", (300, 200), (200, 30, 30)).save(b, "PNG")
                 return Resp(200, dados=b.getvalue(), texto="")
             return Resp(404, texto="")
+        if "maps.googleapis.com" in url:
+            ok = "BR 304" in params.get("address", "")
+            return Resp(200, {"status": "OK", "results": [{"types": ["route"], "geometry": {"location_type": "GEOMETRIC_CENTER",
+                        "location": {"lat": -5.5801, "lng": -36.9101}}}]} if ok else {"status": "ZERO_RESULTS", "results": []})
         if "overpass-api.de" in url:
             return Resp(200, {"elements": [{"type": "node", "lat": -5.6, "lon": -36.9, "tags": {"amenity": "fuel", "name": "Posto Três"}},
                                            {"type": "way", "center": {"lat": -5.59, "lon": -36.89}, "tags": {"amenity": "fuel", "brand": "Shell"}}]})
@@ -540,6 +544,15 @@ async def principal():
         geo.pedir_cidade(2400208)
         await geo.trabalhar_geo(http)
         checa(banco.q1("SELECT geo FROM postos WHERE cnpj=?", CNPJ_A)["geo"] == "nom", "o que falhou em versão antiga é tentado de novo")
+        import config as _cfg
+        _cfg.GOOGLE_GEO_CHAVE = "gkey"
+        try:
+            geo.pedir_cidade(2400208)
+            await geo.trabalhar_geo(http)
+            g = {r["cnpj"]: (r["geo"], r["lat"]) for r in banco.q("SELECT cnpj, geo, lat FROM postos WHERE cidade=2400208")}
+            checa(g["22333444000181"] == ("google", -5.5801), f"com a chave do Google, o aproximado é refeito pelo endereço ({g})")
+        finally:
+            _cfg.GOOGLE_GEO_CHAVE = ""
         s, j, _ = await a.get("/api/cidade/2400208?produto=gnv")
         checa(any(x["lat"] and x["preco"] is None for x in j["postos"]), "posto sem preço vem com localização para o mapa")
         s, j, _ = await a.get("/api/cidade/2400208?produto=todos")

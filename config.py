@@ -50,10 +50,13 @@ ORS_CHAVE = os.getenv("ORS_CHAVE", "").strip()          # HeiGIT: rota, endereç
 INTERNO_CHAVE = os.getenv("INTERNO_CHAVE", "").strip()
 
 # anúncio fixo do Fin.AI
-FIN_LINK = os.getenv("FIN_LINK", "https://usefinai.com.br")
+FIN_LINK = os.getenv("FIN_LINK", "https://app.usefinai.com.br")
 
 TESTE = _b("QP_TESTE")
 
 
 def ia_ligada():
     return bool(GEMINI_API_KEY) or GEMINI_VIA == "vertex"
+
+# Google Geocoding API (opcional): localiza os postos pelo endereço com mais acerto. Vazio = usa só OpenStreetMap/Nominatim.
+GOOGLE_GEO_CHAVE = os.getenv("GOOGLE_GEO_CHAVE", "").strip()

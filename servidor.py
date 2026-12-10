@@ -788,6 +788,7 @@ def criar_app(http=None, com_tarefas=True):
 def main():
     import httpx
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # o httpx registra a URL inteira (com chaves de API na query)
     if len(config.SEGREDO) < 32:
         raise SystemExit("Defina SEGREDO no .env (64 caracteres aleatórios).")
     banco.abrir()

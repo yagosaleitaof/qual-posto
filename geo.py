@@ -36,7 +36,8 @@ def acordador():
 
 
 def pedir_cidade(ibge):
-    if not banco.q1("SELECT 1 FROM postos WHERE cidade=? AND ativo=1 AND lat IS NULL AND COALESCE(geo,'') NOT IN ('falhou','manual') LIMIT 1", ibge):
+    if not banco.q1("SELECT 1 FROM postos WHERE cidade=? AND ativo=1 AND ((lat IS NULL AND COALESCE(geo,'') NOT IN ('falhou','manual'))" +
+                    (" OR geo='aprox'" if config.GOOGLE_GEO_CHAVE else "") + ") LIMIT 1", ibge):
         return
     if ibge not in _fila_geo:
         _fila_geo.append(ibge)
@@ -122,12 +123,45 @@ async def _nominatim(http, p, c):
     return None, ""
 
 
+URL_GOOGLE = "https://maps.googleapis.com/maps/api/geocode/json"
+
+
+async def _google(http, txt, c):
+    """Google Geocoding API (com a chave). Aceita só resultado de rua/número, não o centro da cidade."""
+    j = await externo.buscar(http, "ggeo:" + txt[:150], 365 * 86400, URL_GOOGLE,
+                             {"address": txt, "region": "br", "language": "pt-BR", "components": "country:BR",
+                              "key": config.GOOGLE_GEO_CHAVE})
+    try:
+        if j.get("status") != "OK":
+            if j.get("status") not in ("ZERO_RESULTS",):
+                log.warning("google geocoding: %s %s", j.get("status"), str(j.get("error_message") or "")[:120])
+            return None
+        r = j["results"][0]
+        tipo = r["geometry"].get("location_type")
+        tipos = set(r.get("types") or [])
+        if tipo == "APPROXIMATE" or tipos & {"locality", "administrative_area_level_2", "political"} == tipos:
+            return None
+        lat, lng = float(r["geometry"]["location"]["lat"]), float(r["geometry"]["location"]["lng"])
+    except (TypeError, KeyError, IndexError, ValueError, AttributeError):
+        return None
+    if hav((lat, lng), (c["lat"], c["lng"])) > 25:
+        return None
+    return round(lat, 6), round(lng, 6)
+
+
 async def localizar_posto(http, p, c, osm=None):
     """Ordem: posto no OpenStreetMap (pelo nome) → endereço (Pelias com a chave, ou Nominatim) → rua → aproximado."""
     if osm:
         ll = casar_osm(p, osm)
         if ll:
             return ll, "osm"
+    if config.GOOGLE_GEO_CHAVE and c.get("lat"):
+        nome = p.get("fantasia") or p.get("razao") or ""
+        for txt in ([f"{p['endereco']}, {p.get('bairro') or ''}, {c['nome']} - {c['uf']}"] if p.get("endereco") else []) + \
+                   ([f"{nome}, {c['nome']} - {c['uf']}"] if nome else []):
+            ll = await _google(http, txt, c)
+            if ll:
+                return ll, "google"
     if p.get("endereco"):
         if config.ORS_CHAVE:
             ll = await geocodar_posto(http, p, c)
@@ -170,13 +204,16 @@ async def trabalhar_geo(http, por_vez=12):
         ibge = _fila_geo[0]
         c = banco.q1("SELECT * FROM cidades WHERE ibge=?", ibge)
         ps = banco.q("SELECT * FROM postos WHERE cidade=? AND ativo=1 AND (geo='' OR geo IS NULL OR geo LIKE 'falhou:%' OR "
-                     "(lat IS NULL AND geo NOT IN ('falhou', 'manual'))) LIMIT ?", ibge, por_vez - feitos)
+                     "(lat IS NULL AND geo NOT IN ('falhou', 'manual'))" + (" OR geo='aprox'" if config.GOOGLE_GEO_CHAVE else "") +
+                     ") LIMIT ?", ibge, por_vez - feitos)
         if not ps or not c:
             _fila_geo.pop(0)
             continue
         osm = await postos_osm(http, c) if c.get("lat") else []
+        log.info("geo %s/%s: %d posto(s) a localizar, %d no OpenStreetMap", c["nome"], c["uf"], len(ps), len(osm))
         for p in ps:
             ll, fonte = await localizar_posto(http, p, c, osm)
+            log.info("geo posto %s: %s", p["id"], fonte)
             banco.ex("UPDATE postos SET lat=?, lng=?, geo=? WHERE id=?", ll[0] if ll else None, ll[1] if ll else None, fonte, p["id"])
             feitos += 1
             if not p.get("fantasia") and p["cnpj"] not in _fila_cnpj:
