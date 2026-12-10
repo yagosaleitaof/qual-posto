@@ -4,7 +4,7 @@
   "description": "Tela do site em TypeScript. Gera ../estatico/app.js e ../estatico/mapa.js (o servidor Python só serve os arquivos prontos).",
   "scripts": {
     "checar": "tsc --noEmit",
-    "build": "tsc --noEmit && esbuild src/main.ts --bundle --format=iife --target=es2020 --minify --legal-comments=none --outfile=../estatico/app.js && esbuild src/mapa/mapa.ts --bundle --format=iife --target=es2020 --minify --legal-comments=none --outfile=../estatico/mapa.js"
+    "build": "tsc --noEmit && esbuild src/main.ts --define:BUILD=\"'$(date +%s)'\" --bundle --format=iife --target=es2020 --minify --legal-comments=none --outfile=../estatico/app.js && esbuild src/mapa/mapa.ts --bundle --format=iife --target=es2020 --minify --legal-comments=none --outfile=../estatico/mapa.js"
   },
   "devDependencies": {
     "@types/leaflet": "1.9",

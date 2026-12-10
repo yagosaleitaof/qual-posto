@@ -112,3 +112,6 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 
 ## v16
 - JS/CSS com Cache-Control no-cache + ETag (antes 1 h de cache: versão nova demorava a aparecer).
+
+## v17
+- `/mapa.js?v=BUILD` (BUILD definido no build pelo esbuild): o navegador nunca usa um mapa.js antigo.

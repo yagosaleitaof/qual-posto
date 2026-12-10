@@ -2,6 +2,8 @@
 import { get } from "./api";
 import { el } from "./dom";
 import type { Cidade, ControleMapa, Publico } from "./tipos";
+// Gerado no build (esbuild --define): muda a cada versão, para o navegador nunca usar um mapa.js antigo.
+declare const BUILD: string;
 
 export const E: { pub: Publico | null; produto: string; cidade: Cidade | null } = {
   pub: null,
@@ -36,7 +38,7 @@ export function carregarMapa(): Promise<void> {
   if (!mapaPronto) {
     mapaPronto = new Promise((ok, falha) => {
       const css = el("link", null, null, { rel: "stylesheet", href: "/leaflet.css" }); document.head.appendChild(css);
-      const s = el("script", null, null, { src: "/mapa.js" }); s.onload = () => ok(); s.onerror = () => falha(new Error("mapa"));
+      const s = el("script", null, null, { src: "/mapa.js?v=" + BUILD }); s.onload = () => ok(); s.onerror = () => falha(new Error("mapa"));
       document.head.appendChild(s);
     });
   }
