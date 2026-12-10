@@ -685,7 +685,8 @@ async def estatico(req):
         etag = hashlib.sha256(dados).hexdigest()[:16]
     if req.headers.get("If-None-Match") == etag:
         return web.Response(status=304)
-    cache = "no-cache" if nome in ("index.html", "sw.js", "manifest.webmanifest") else "public, max-age=3600"
+    # código e estilo sempre conferidos (ETag → 304 se não mudou): versão nova aparece na hora, sem esperar 1 h
+    cache = "no-cache" if nome.endswith((".html", ".js", ".css", ".webmanifest")) else "public, max-age=3600"
     return web.Response(body=dados, content_type=tipo.split(";")[0], charset="utf-8" if "charset" in tipo else None,
                         headers={"ETag": etag, "Cache-Control": cache})
 

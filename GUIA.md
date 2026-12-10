@@ -109,3 +109,6 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 
 ## v15
 - Mapa: pino com bomba de combustível na cor do preço; passar o mouse mostra nome e preço; clicar abre os detalhes com "Ver posto".
+
+## v16
+- JS/CSS com Cache-Control no-cache + ETag (antes 1 h de cache: versão nova demorava a aparecer).
