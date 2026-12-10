@@ -61,7 +61,9 @@ export async function pesquisa(main: HTMLElement, ibgeRota?: number): Promise<vo
         const linhas = d.produtos.map((r) => { const v = p.combustiveis[r.produto]; return `${r.nome}: ${v ? litro(v.preco) + " (" + quando(v.dias, v.dia) + ")" : "não informado"}`; });
         return { id: String(p.id), lat: p.lat as number, lng: p.lng as number, titulo: p.nome,
           texto: linhas.join("\n") + `\n${p.endereco}` + (p.geo_aprox ? "\n(local aproximado)" : ""),
-          cor: g ? corPreco(g.preco, gas?.menor ?? null, maior) : p.ultimo ? "#64748b" : "#94a3b8", raio: g ? 9 : 7 };
+          cor: g ? corPreco(g.preco, gas?.menor ?? null, maior) : p.ultimo ? "#64748b" : "#94a3b8", raio: g ? 9 : 7,
+          dica: `${p.nome} · ` + (g ? `Gasolina ${litro(g.preco)}` : (() => { const r = d.produtos.find((x) => p.combustiveis[x.produto]);
+            return r ? `${r.nome} ${litro(p.combustiveis[r.produto]!.preco)}` : "sem preço"; })()) };
       });
       m.marcas(marc, (id) => ir("posto/" + id));
       if (marc.length) m.enquadrar(marc.map((x) => [x.lat, x.lng] as [number, number]));

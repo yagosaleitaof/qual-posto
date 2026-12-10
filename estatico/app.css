@@ -263,3 +263,7 @@ body.texto-legal { background: var(--bg); }
 .comb-fonte { font-size: 10.5px; color: var(--fraco); text-transform: uppercase; letter-spacing: .03em; }
 .comb.vazio { opacity: .8; }
 .resumo.comb-resumo { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
+.pino-posto { background: none; border: 0; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .35)); }
+.pino-posto svg { display: block; }
+.leaflet-tooltip.dica-posto { font: inherit; font-size: 12.5px; font-weight: 700; padding: 4px 8px; border-radius: 8px; }
+.pop-ver { margin-top: 6px; }

@@ -106,3 +106,6 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 
 ## v14
 - Cidade sem coordenada na lista de municípios: `geo.coord_cidade` (Google/Nominatim) grava o centro e então localiza os postos. `falhou` volta a ser tentado.
+
+## v15
+- Mapa: pino com bomba de combustível na cor do preço; passar o mouse mostra nome e preço; clicar abre os detalhes com "Ver posto".

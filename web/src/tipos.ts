@@ -27,7 +27,7 @@ export interface Publico {
   site: string; turnstile: string; exige_login: boolean; produtos: Record<string, string>; contato: string;
   eu: { id: number; rep: number; cidade: number | null; admin: boolean } | null; posto: boolean; push: string | null;
 }
-export interface Marca { id: string; lat: number; lng: number; titulo: string; texto: string; cor: string; raio?: number }
+export interface Marca { id: string; lat: number; lng: number; titulo: string; texto: string; cor: string; raio?: number; dica?: string }
 export interface ControleMapa {
   marcas(lista: Marca[], aoClicar?: (id: string) => void): void;
   linha(id: string, pts: [number, number][], cor?: string, tracejada?: boolean): void;

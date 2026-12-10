@@ -1,5 +1,5 @@
 // Service worker: guarda só a casca do site (HTML/JS/CSS/ícones) para abrir rápido. Nunca guarda respostas da API.
-const VERSAO = "qp-v14";
+const VERSAO = "qp-v15";
 const CASCA = ["/", "/app.js", "/app.css", "/tema.js", "/icone.svg", "/icone-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(VERSAO).then((c) => c.addAll(CASCA)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", (e) => {
