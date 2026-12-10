@@ -1,0 +1,788 @@
+"""Servidor do site (PWA). Rode: python servidor.py
+
+Segurança (leia antes de mexer)
+- Escuta só em 127.0.0.1; quem chega de fora é o Cloudflare Tunnel (sem porta aberta na VM).
+- Sessões só em cookie __Host- (HttpOnly, Secure, SameSite=Strict); no banco só o hash do token.
+- Escrita exige o cabeçalho X-QP e Origin do próprio site (anti-CSRF), corpo JSON pequeno e validado.
+- Limites por IP, por conta e por ação; erros genéricos (nada de detalhe interno para fora).
+- Cabeçalhos: CSP sem script inline, HSTS, nosniff, sem frame, Permissions-Policy mínima.
+- Painel do administrador: e-mail da lista ADMIN_EMAILS + código do app autenticador; sai sozinho após 30 min parado."""
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+from collections import defaultdict, deque
+
+from aiohttp import web
+
+import anp
+import anuncios
+import banco
+import config
+import contas
+import geo
+import leitura
+import portal
+import precos
+import push
+import ranking
+import termos
+from util import PRODUTOS, hoje, texto
+
+log = logging.getLogger("qp")
+logging.getLogger("aiohttp.access").setLevel(logging.WARNING)  # não registra IPs nem caminhos
+PASTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "estatico")
+CK = {"u": "__Host-qp", "p": "__Host-qpp", "a": "__Host-qpa"}
+_janelas = defaultdict(deque)
+_http = None
+ESTATICOS = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "application/javascript"),
+             "/app.css": ("app.css", "text/css"), "/mapa.js": ("mapa.js", "application/javascript"),
+             "/leaflet.css": ("leaflet.css", "text/css"), "/sw.js": ("sw.js", "application/javascript"), "/tema.js": ("tema.js", "application/javascript"),
+             "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+             "/icone.svg": ("icone.svg", "image/svg+xml"), "/icone-192.png": ("icone-192.png", "image/png"),
+             "/icone-512.png": ("icone-512.png", "image/png"), "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"), "/robots.txt": ("robots.txt", "text/plain")}
+
+
+def _csp():
+    ts = "https://challenges.cloudflare.com" if config.TURNSTILE_SITE else ""
+    return (f"default-src 'none'; script-src 'self' {ts}; style-src 'self'; img-src 'self' data: blob: https://tile.openstreetmap.org; "
+            f"connect-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-src {ts or chr(39) + 'none' + chr(39)}; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'").replace("  ", " ")
+
+
+@web.middleware
+async def cabecalhos(req, handler):
+    try:
+        resp = await handler(req)
+    except web.HTTPException as e:
+        resp = e
+    except Exception:  # noqa: BLE001
+        log.exception("erro em %s", req.path)
+        resp = _json({"erro": "Erro interno. Tente de novo."}, 500)
+    h = resp.headers
+    h["Content-Security-Policy"] = _csp()
+    h["X-Content-Type-Options"] = "nosniff"
+    h["X-Frame-Options"] = "DENY"
+    h["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    h["Permissions-Policy"] = "camera=(self), geolocation=(self), microphone=(), payment=(), usb=(), interest-cohort=()"
+    h["Cross-Origin-Opener-Policy"] = "same-origin"
+    h["Cross-Origin-Resource-Policy"] = "same-origin"
+    h["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
+    if req.path.startswith("/api"):
+        h["Cache-Control"] = "no-store"
+    return resp
+
+
+def _json(d, status=200):
+    return web.json_response(d, status=status, dumps=lambda o: json.dumps(o, ensure_ascii=False, default=str))
+
+
+def _erro(msg, status=400):
+    return _json({"erro": msg}, status)
+
+
+def _ip(req):
+    return req.headers.get("CF-Connecting-IP") or req.remote or "?"
+
+
+def limite(chave, n, janela):
+    q = _janelas[chave]
+    agora = time.monotonic()
+    while q and agora - q[0] > janela:
+        q.popleft()
+    if len(q) >= n:
+        return False
+    q.append(agora)
+    if len(_janelas) > 50000:
+        _janelas.clear()
+    return True
+
+
+def _origem_ok(req):
+    if config.TESTE:
+        return True
+    o = req.headers.get("Origin")
+    return o is None or o.rstrip("/") == config.SITE_URL
+
+
+def _cookie(resp, tipo, tok):
+    resp.set_cookie(CK[tipo], tok, max_age=contas.SESSAO_DIAS[tipo] * 86400, path="/", secure=True, httponly=True, samesite="Strict")
+    return resp
+
+
+def _sessao(req, tipo):
+    s = contas.ler_sessao(req.cookies.get(CK[tipo]))
+    return s if s and s["tipo"] == tipo else None
+
+
+def api(tipo=None, escrita=False, max_kb=8, lim=None, mfa=False):
+    """tipo: None (aberta), 'u' (pessoa), 'p' (posto), 'a' (admin). lim: (n, segundos) por conta/IP para esta ação."""
+    def deco(f):
+        async def h(req):
+            ip = _ip(req)
+            if not limite(f"ip:{ip}", 240, 60):
+                return _erro("Muitas requisições. Espere um pouco.", 429)
+            if escrita and (req.headers.get("X-QP") != "1" or not _origem_ok(req)):
+                return _erro("Requisição inválida.", 403)
+            s = None
+            if tipo:
+                s = _sessao(req, tipo)
+                if not s:
+                    return _erro("Entre para continuar.", 401)
+                if tipo == "u":
+                    u = banco.q1("SELECT bloqueado FROM usuarios WHERE id=?", s["ref"])
+                    if not u or u["bloqueado"]:
+                        return _erro("Acesso suspenso.", 403)
+                if mfa and not s["mfa"]:
+                    return _erro("Ative a verificação em duas etapas.", 403)
+            if lim and not limite(f"{f.__name__}:{s['ref'] if s else ip}", *lim):
+                return _erro("Muitas tentativas. Espere um pouco.", 429)
+            corpo = {}
+            if escrita:
+                if req.content_type != "application/json":
+                    return _erro("Formato inválido.", 415)
+                if (req.content_length or 0) > max_kb * 1024:
+                    return _erro("Dados grandes demais.", 413)
+                # lê o corpo inteiro (read(n) devolve só o que já chegou: fotos grandes vinham cortadas)
+                bruto = bytearray()
+                while True:
+                    pedaco = await req.content.read(65536)
+                    if not pedaco:
+                        break
+                    bruto += pedaco
+                    if len(bruto) > max_kb * 1024:
+                        return _erro("Dados grandes demais.", 413)
+                try:
+                    corpo = json.loads(bytes(bruto))
+                except ValueError:
+                    return _erro("Dados inválidos.")
+                if not isinstance(corpo, dict):
+                    return _erro("Dados inválidos.")
+            try:
+                r = f(req, s, corpo)
+                if asyncio.iscoroutine(r):
+                    r = await r
+                return _json(r) if isinstance(r, (dict, list)) else r
+            except ValueError as e:
+                return _erro(str(e)[:220])
+        h.__name__ = f.__name__
+        return h
+    return deco
+
+
+def _uid(s):
+    return s["ref"] if s else None
+
+
+def _pesquisa_sessao(req):
+    s = _sessao(req, "u")
+    if config.PESQUISA_EXIGE_LOGIN and not s:
+        raise ValueError("Entre com seu e-mail para ver os preços.")
+    return s
+
+
+# ------------------------------------------------------------------ público / entrar
+@api()
+def publico(req, s, _):
+    eu = _sessao(req, "u")
+    u = banco.q1("SELECT id, email_h, rep, cidade FROM usuarios WHERE id=?", eu["ref"]) if eu else None
+    return {"site": config.SITE_NOME, "turnstile": config.TURNSTILE_SITE, "exige_login": config.PESQUISA_EXIGE_LOGIN,
+            "produtos": PRODUTOS, "contato": config.CONTATO,
+            "eu": {"id": u["id"], "rep": u["rep"], "cidade": u["cidade"], "admin": contas.eh_admin(u["email_h"])} if u else None,
+            "posto": bool(_sessao(req, "p")), "push": push.chave_publica() if u else None}
+
+
+@api(escrita=True, lim=(5, 3600))
+async def pedir_codigo(req, s, c):
+    if not limite(f"cod_ip:{_ip(req)}", 20, 3600):
+        raise ValueError("Muitos pedidos deste lugar. Tente mais tarde.")
+    from util import email_ok
+    email = email_ok(c.get("email"))
+    if contas.descartavel(email):
+        raise ValueError("Use um e-mail seu de verdade: e-mail temporário não é aceito.")
+    if not await contas.turnstile_ok(_http, c.get("turnstile"), _ip(req)):
+        raise ValueError("Confirme que você não é um robô.")
+    if not limite(f"cod_email:{email}", 5, 3600):
+        raise ValueError("Muitos códigos para esse e-mail. Tente mais tarde.")
+    cod = contas.novo_codigo(email)
+    await contas.enviar_email(_http, email, f"{cod} é seu código do {config.SITE_NOME}",
+                              f"Seu código para entrar no {config.SITE_NOME}: {cod}\n\nVale por 10 minutos. Se não foi você, ignore este e-mail.")
+    novo = not banco.q1("SELECT 1 FROM usuarios WHERE email_h=?", __import__("util").email_h(email))
+    return {"ok": True, "novo": novo, "mensagem": "Enviamos um código de 6 dígitos para o seu e-mail."}
+
+
+@api(escrita=True, lim=(15, 600))
+def entrar(req, s, c):
+    from util import email_ok
+    eh = contas.conferir_codigo(email_ok(c.get("email")), c.get("codigo"))
+    email = email_ok(c.get("email"))
+    u, novo = contas.entrar_usuario(eh, bool(c.get("aceito")))
+    asyncio.create_task(ranking.foto_gravatar(_http, u["id"], email))
+    tok = contas.criar_sessao("u", u["id"], req.headers.get("User-Agent", ""))
+    banco.auditar(f"u:{u['id']}", "entrou_novo" if novo else "entrou")
+    return _cookie(_json({"ok": True, "novo": novo}), "u", tok)
+
+
+async def sair(req):
+    if req.headers.get("X-QP") != "1":
+        return _erro("Requisição inválida.", 403)
+    resp = _json({"ok": True})
+    for tipo, nome in CK.items():
+        if req.cookies.get(nome):
+            contas.encerrar(req.cookies.get(nome))
+            resp.del_cookie(nome, path="/", secure=True, httponly=True, samesite="Strict")
+    return resp
+
+
+@api("u")
+def eu_dados(req, s, _):
+    uid = s["ref"]
+    return {"aviso": "Guardamos só um código do seu e-mail (não o e-mail em si) e o que você informou.",
+            "conta": banco.q1("SELECT criado, rep, termos, apelido, oculto FROM usuarios WHERE id=?", uid),
+            "pontos": banco.q("SELECT dia, pts, motivo, cidade FROM pontos WHERE usuario=?", uid),
+            "foto": (banco.q1("SELECT origem, versao FROM fotos WHERE usuario=?", uid) or None),
+            "precos": banco.q("SELECT posto, produto, preco, dia, origem, status FROM precos WHERE autor=?", uid),
+            "votos": banco.q("SELECT preco, voto, criado FROM votos WHERE usuario=?", uid),
+            "avaliacoes": banco.q("SELECT posto, nota, atendimento, banheiro, bomba, criado FROM avaliacoes WHERE usuario=?", uid),
+            "favoritos": banco.q("SELECT posto FROM favoritos WHERE usuario=?", uid), "alertas": precos.alertas(uid),
+            "aparelhos": banco.q("SELECT aparelho, criado, ultimo FROM sessoes WHERE tipo='u' AND ref=?", uid)}
+
+
+@api("u", escrita=True, lim=(3, 3600))
+def eu_apagar(req, s, c):
+    if c.get("confirmar") != "APAGAR":
+        raise ValueError('Digite APAGAR para confirmar.')
+    uid = s["ref"]
+    with banco.transacao():
+        for sql in ("DELETE FROM votos WHERE usuario=?", "DELETE FROM avaliacoes WHERE usuario=?", "DELETE FROM favoritos WHERE usuario=?",
+                    "DELETE FROM alertas WHERE usuario=?", "DELETE FROM push WHERE usuario=?", "DELETE FROM pontos WHERE usuario=?",
+                    "DELETE FROM fotos WHERE usuario=?", "UPDATE precos SET autor=NULL WHERE autor=?",
+                    "DELETE FROM sessoes WHERE tipo='u' AND ref=?", "DELETE FROM usuarios WHERE id=?"):
+            banco._con.execute(sql, (uid,))
+    banco.auditar(f"u:{uid}", "apagou_conta")
+    resp = _json({"ok": True, "mensagem": "Conta apagada. Os preços que você informou continuam no site, sem ligação com você."})
+    resp.del_cookie(CK["u"], path="/", secure=True, httponly=True, samesite="Strict")
+    return resp
+
+
+@api("u")
+def eu_aparelhos(req, s, _):
+    rs = banco.q("SELECT hash, aparelho, criado, ultimo FROM sessoes WHERE tipo='u' AND ref=? AND expira>? ORDER BY ultimo DESC",
+                 s["ref"], time.time())
+    return {"itens": [{"id": r["hash"][:16], "aparelho": r["aparelho"], "criado": r["criado"], "ultimo": r["ultimo"],
+                       "atual": r["hash"] == s["hash"]} for r in rs]}
+
+
+@api("u", escrita=True, lim=(20, 3600))
+def eu_aparelhos_sair(req, s, c):
+    if c.get("outros"):
+        n = banco.ex("DELETE FROM sessoes WHERE tipo='u' AND ref=? AND hash!=?", s["ref"], s["hash"])
+        banco.auditar(f"u:{s['ref']}", "encerrou_outros")
+        return {"ok": True, "mensagem": f"{n} outro(s) aparelho(s) desconectado(s)."}
+    alvo = str(c.get("id") or "")
+    if not re.fullmatch(r"[0-9a-f]{16}", alvo):
+        raise ValueError("Aparelho inválido.")
+    r = banco.q1("SELECT hash FROM sessoes WHERE tipo='u' AND ref=? AND substr(hash,1,16)=?", s["ref"], alvo)
+    if not r:
+        raise ValueError("Aparelho não encontrado.")
+    if r["hash"] == s["hash"]:
+        raise ValueError("Para sair deste aparelho, use o botão Sair.")
+    banco.ex("DELETE FROM sessoes WHERE hash=?", r["hash"])
+    return {"ok": True, "mensagem": "Aparelho desconectado."}
+
+
+@api("u", escrita=True)
+def eu_cidade(req, s, c):
+    cid = precos.cidade_info(c.get("cidade"))["ibge"]
+    banco.ex("UPDATE usuarios SET cidade=? WHERE id=?", cid, s["ref"])
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ pesquisa
+@api(lim=(60, 60))
+def cidades(req, s, _):
+    _pesquisa_sessao(req)
+    return {"itens": precos.buscar_cidades(req.query.get("q", ""))}
+
+
+@api(lim=(60, 60))
+def perto(req, s, _):
+    _pesquisa_sessao(req)
+    return precos.cidade_perto(req.query.get("lat"), req.query.get("lng"))
+
+
+@api(lim=(90, 60))
+def cidade(req, s, _):
+    _pesquisa_sessao(req)
+    ibge = int(req.match_info["ibge"])
+    geo.pedir_cidade(ibge)
+    return precos.listar_cidade(ibge, req.query.get("produto", "gasolina"))
+
+
+@api(lim=(120, 60))
+def posto_ver(req, s, _):
+    s = _pesquisa_sessao(req)
+    return precos.posto(int(req.match_info["id"]), _uid(s))
+
+
+@api(escrita=True, lim=(120, 60))
+def clique(req, s, c):
+    if c.get("tipo") in ("maps", "waze") and str(c.get("posto", "")).isdigit():
+        banco.contar(c["tipo"], int(c["posto"]))
+    return {"ok": True}
+
+
+async def redirecionar(req):
+    if not limite(f"r:{_ip(req)}", 60, 60):
+        return _erro("Muitas requisições.", 429)
+    try:
+        link = anuncios.clique(int(req.match_info["id"]))
+    except ValueError:
+        link = None
+    raise web.HTTPFound(link or "/")
+
+
+@api(lim=(30, 60))
+async def lugares(req, s, _):
+    _pesquisa_sessao(req)
+    return {"itens": await geo.lugares(_http, req.query.get("q", ""))}
+
+
+@api(escrita=True, lim=(20, 600))
+async def rota(req, s, c):
+    _pesquisa_sessao(req)
+    return await geo.rota(_http, c)
+
+
+# ------------------------------------------------------------------ informar
+@api("u", escrita=True, lim=(60, 3600))
+def informar(req, s, c):
+    import fotos_usadas
+    origem = c.get("origem") if c.get("origem") in ("digitado", "foto") else "digitado"
+    if origem == "foto" and not fotos_usadas.foto_valida(c.get("foto_id"), s["ref"]):
+        raise ValueError("Leia a foto da placa de novo antes de publicar.")
+    r = precos.informar(s["ref"], c.get("posto"), c.get("produto"), c.get("preco"), origem)
+    if origem == "foto" and r.get("ok"):
+        fotos_usadas.confirmar(s["ref"], c.get("foto_id"))
+    return r
+
+
+@api("u", escrita=True, max_kb=2100, lim=(20, 3600))
+async def ler_nota(req, s, c):
+    chave, nota = await leitura.ler_nota(_http, c.get("img"), c.get("url"))
+    return precos.de_nota(s["ref"], nota, chave)
+
+
+@api("u", escrita=True, max_kb=2100, lim=(15, 3600))
+async def ler_placa(req, s, c):
+    import base64
+
+    import fotos_usadas
+    original = str(c.get("original") or "").lower()
+    if original and not re.fullmatch(r"[0-9a-f]{64}", original):
+        original = ""
+    m = re.fullmatch(r"data:image/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]{100,})", str(c.get("img") or ""))
+    if not m:
+        raise ValueError("Envie uma foto (JPG, PNG ou WEBP).")
+    try:
+        dh = fotos_usadas.dhash(base64.b64decode(m.group(1)))
+    except Exception:  # noqa: BLE001
+        raise ValueError("Não consegui abrir essa imagem.") from None
+    if fotos_usadas.ja_usada(original, dh):
+        raise ValueError("Essa foto já foi usada para informar preços. Tire ou escolha uma foto nova da placa.")
+    r = await leitura.ler_placa(_http, c.get("img"))
+    return {**r, "foto_id": fotos_usadas.registrar_pendente(s["ref"], original, dh)}
+
+
+@api("u", escrita=True, lim=(120, 3600))
+def votar(req, s, c):
+    return {"ok": True, **precos.votar(s["ref"], c.get("preco"), c.get("voto"))}
+
+
+@api("u", escrita=True, lim=(30, 3600))
+def avaliar(req, s, c):
+    return precos.avaliar(s["ref"], c.get("posto"), c)
+
+
+@api("u", escrita=True, lim=(60, 3600))
+def favoritar(req, s, c):
+    return precos.favoritar(s["ref"], c.get("posto"), bool(c.get("ligar")))
+
+
+@api("u")
+def meus(req, s, _):
+    return {"ranking": ranking.meu_resumo(s["ref"]),"favoritos": precos.favoritos(s["ref"], req.query.get("produto", "gasolina")), "alertas": precos.alertas(s["ref"]),
+            "rep": banco.q1("SELECT rep FROM usuarios WHERE id=?", s["ref"])["rep"],
+            "informados": banco.q1("SELECT COUNT(*) n FROM precos WHERE autor=?", s["ref"])["n"]}
+
+
+@api(lim=(60, 60))
+def ranking_ver(req, s, _):
+    s = _pesquisa_sessao(req)
+    q = req.query
+    return ranking.classificacao(q.get("periodo", "mes"), q.get("escopo", "brasil"), q.get("ref"), _uid(s))
+
+
+@api("u", escrita=True, max_kb=3000, lim=(15, 3600))
+def eu_foto(req, s, c):
+    if c.get("apagar"):
+        ranking.apagar_foto(s["ref"])
+        return {"ok": True, "mensagem": "Foto removida.", "foto": ""}
+    import base64
+    m = re.fullmatch(r"data:image/(?:jpeg|png|webp);base64,([A-Za-z0-9+/=]{100,})", str(c.get("img") or ""))
+    if not m:
+        raise ValueError("Envie uma foto (JPG, PNG ou WEBP).")
+    ranking.guardar_foto(s["ref"], base64.b64decode(m.group(1)), "envio")
+    return {"ok": True, "mensagem": "Foto atualizada.", "foto": ranking.foto_url(s["ref"], publico=False)}
+
+
+async def foto_publica(req):
+    tok = req.match_info["tok"]
+    if not re.fullmatch(r"[0-9a-f]{20}", tok) or not limite(f"f:{_ip(req)}", 300, 60):
+        raise web.HTTPNotFound()
+    img = ranking.foto_por_tok(tok)
+    if not img:
+        raise web.HTTPNotFound()
+    return web.Response(body=img, content_type="image/webp", headers={"Cache-Control": "public, max-age=604800"})
+
+
+@api("u", escrita=True, lim=(10, 3600))
+def eu_apelido(req, s, c):
+    return ranking.definir_apelido(s["ref"], c.get("apelido"), bool(c.get("oculto")))
+
+
+@api("u", escrita=True, lim=(30, 3600))
+def alerta(req, s, c):
+    if c.get("apagar"):
+        return precos.alerta_apagar(s["ref"], c["apagar"])
+    return precos.alerta_salvar(s["ref"], c)
+
+
+@api("u", escrita=True, max_kb=4, lim=(10, 3600))
+def push_assinar(req, s, c):
+    return push.assinar(s["ref"], c)
+
+
+# ------------------------------------------------------------------ portal do posto
+@api(escrita=True, lim=(5, 3600))
+async def portal_cadastro(req, s, c):
+    if not await contas.turnstile_ok(_http, c.get("turnstile"), _ip(req)):
+        raise ValueError("Confirme que você não é um robô.")
+    return await portal.cadastro(_http, c)
+
+
+@api(escrita=True, lim=(10, 900))
+async def portal_entrar(req, s, c):
+    if not limite(f"pe_ip:{_ip(req)}", 30, 900):
+        raise ValueError("Muitas tentativas deste lugar. Espere.")
+    if not await contas.turnstile_ok(_http, c.get("turnstile"), _ip(req)):
+        raise ValueError("Confirme que você não é um robô.")
+    r = await portal.entrar(c)
+    if r.get("precisa_codigo"):
+        return r
+    tok = contas.criar_sessao("p", r["conta"], req.headers.get("User-Agent", ""), r["mfa"])
+    return _cookie(_json({"ok": True, "precisa_ativar": not r["mfa"]}), "p", tok)
+
+
+@api("p")
+def portal_painel(req, s, _):
+    if not s["mfa"]:
+        return {"precisa_ativar": True}
+    return portal.painel(s["ref"])
+
+
+@api("p", escrita=True, lim=(10, 3600))
+def portal_totp_iniciar(req, s, _):
+    if s["mfa"]:
+        raise ValueError("Já ativada.")
+    return portal.totp_iniciar(s["ref"])
+
+
+@api("p", escrita=True, lim=(10, 900))
+def portal_totp_ativar(req, s, c):
+    r = portal.totp_ativar(s["ref"], c.get("codigo"))
+    contas.marcar_mfa(req.cookies.get(CK["p"]))
+    return r
+
+
+@api("p", escrita=True, mfa=True, lim=(60, 3600))
+def portal_precos(req, s, c):
+    pid = banco.q1("SELECT posto FROM contas_posto WHERE id=? AND status='aprovado'", s["ref"])
+    if not pid:
+        raise ValueError("Cadastro não aprovado.")
+    banco.auditar(f"posto:{s['ref']}", "precos")
+    return precos.posto_informa(pid["posto"], c.get("itens"))
+
+
+@api("p", escrita=True, mfa=True, lim=(30, 3600))
+def portal_dados(req, s, c):
+    return portal.salvar_dados(s["ref"], c)
+
+
+@api("p", escrita=True, mfa=True, lim=(5, 3600))
+async def portal_senha(req, s, c):
+    return await portal.trocar_senha(_http, s["ref"], c)
+
+
+@api("p", escrita=True, mfa=True, lim=(3, 86400))
+async def portal_destaque(req, s, c):
+    return await portal.pedir_destaque(_http, s["ref"], c.get("mensagem"))
+
+
+# ------------------------------------------------------------------ administrador
+def _admin_ok(req):
+    s = _sessao(req, "u")
+    u = banco.q1("SELECT email_h FROM usuarios WHERE id=?", s["ref"]) if s else None
+    return u and contas.eh_admin(u["email_h"])
+
+
+@api("u")
+def admin_estado(req, s, _):
+    if not _admin_ok(req):
+        raise ValueError("Sem acesso.")
+    return {"configurado": bool(banco.ajuste("admin_totp")), "dentro": bool(_sessao(req, "a"))}
+
+
+@api("u", escrita=True, lim=(5, 900))
+def admin_entrar(req, s, c):
+    if not _admin_ok(req):
+        raise ValueError("Sem acesso.")
+    seg = banco.ajuste("admin_totp")
+    if not seg:  # primeira vez: gera o segredo e mostra o QR
+        pend = banco.ajuste("admin_totp_pend")
+        if not c.get("codigo") or not pend:
+            novo = contas.novo_totp()
+            banco.ajuste_set("admin_totp_pend", contas.cifrar(novo))
+            return {"qr": contas.qr_svg(contas.uri_totp(novo, "admin")), "segredo": novo}
+        passo = contas.totp_conferir(contas.decifrar(pend), c["codigo"])
+        if not passo:
+            raise ValueError("Código errado.")
+        banco.ajuste_set("admin_totp", pend)
+        banco.ajuste_set("admin_totp_ult", str(passo))
+        banco.ex("DELETE FROM ajustes WHERE chave='admin_totp_pend'")
+    else:
+        passo = contas.totp_conferir(contas.decifrar(seg), c.get("codigo"), int(banco.ajuste("admin_totp_ult", "0")))
+        if not passo:
+            banco.auditar(f"u:{s['ref']}", "admin_codigo_errado")
+            raise ValueError("Código errado.")
+        banco.ajuste_set("admin_totp_ult", str(passo))
+    tok = contas.criar_sessao("a", s["ref"], req.headers.get("User-Agent", ""), 1)
+    banco.auditar(f"u:{s['ref']}", "admin_entrou")
+    return _cookie(_json({"ok": True}), "a", tok)
+
+
+def _quem(s):
+    return f"admin:{s['ref']}"
+
+
+@api("a")
+def admin_resumo(req, s, _):
+    return {**portal.admin_resumo(), "contas": portal.admin_contas(req.query.get("status", "pendente"))}
+
+
+@api("a", escrita=True)
+async def admin_conta(req, s, c):
+    return await portal.admin_decidir(_http, _quem(s), c.get("id"), c.get("acao") == "aprovar", c.get("motivo", ""))
+
+
+@api("a")
+def admin_precos(req, s, _):
+    return {"itens": portal.admin_precos()}
+
+
+@api("a", escrita=True)
+def admin_preco(req, s, c):
+    if c.get("bloquear_autor"):
+        return portal.admin_bloquear(_quem(s), c["bloquear_autor"], True)
+    return portal.admin_preco(_quem(s), c.get("id"), c.get("acao"))
+
+
+@api("a")
+def admin_anuncios(req, s, _):
+    return {"itens": anuncios.listar()}
+
+
+@api("a", escrita=True, max_kb=3600)
+def admin_anuncio(req, s, c):
+    banco.auditar(_quem(s), "anuncio", c.get("id") or "novo")
+    if c.get("apagar"):
+        return anuncios.apagar(c["apagar"])
+    return anuncios.salvar(c)
+
+
+@api("a")
+def admin_auditoria(req, s, _):
+    return {"itens": portal.admin_auditoria()}
+
+
+@api("a")
+def admin_postos(req, s, _):
+    q = texto(req.query.get("q"), 40)
+    if len(q) < 3:
+        return {"itens": []}
+    from util import so_digitos
+    d = so_digitos(q)
+    rs = banco.q("SELECT p.id, p.cnpj, COALESCE(p.fantasia, p.razao) nome, c.nome cidade, c.uf FROM postos p JOIN cidades c ON c.ibge=p.cidade "
+                 "WHERE p.razao LIKE ? OR p.fantasia LIKE ? " + ("OR p.cnpj LIKE ? " if d else "") + "LIMIT 20",
+                 f"%{q}%", f"%{q}%", *([d + "%"] if d else []))
+    return {"itens": rs}
+
+
+# ------------------------------------------------------------------ integração Fin.AI
+async def interno(req):
+    import hmac
+    chave = req.headers.get("X-Chave", "")
+    if not config.INTERNO_CHAVE or not hmac.compare_digest(chave, config.INTERNO_CHAVE):
+        return _erro("Sem acesso.", 401)
+    if not limite("interno", 600, 60):
+        return _erro("Muitas requisições.", 429)
+    try:
+        ibge = anp.cidade_por_nome(req.query.get("uf", ""), req.query.get("cidade", ""))
+        if not ibge:
+            return _json({"postos": []})
+        d = precos.listar_cidade(ibge, req.query.get("produto", "gasolina"), contar_aparicao=False)
+    except ValueError as e:
+        return _erro(str(e))
+    return _json({"cidade": d["cidade"], "ultima": d["ultima"], "postos": [
+        {k: x[k] for k in ("id", "nome", "bandeira", "endereco", "bairro", "lat", "lng", "preco", "dia", "fonte", "selo")}
+        for x in d["postos"] if x["preco"] is not None and x["dias"] <= 14]})
+
+
+# ------------------------------------------------------------------ arquivos
+_cache_arq = {}
+
+
+def _arquivo(nome):
+    cam = os.path.join(PASTA, nome)
+    m = os.path.getmtime(cam)
+    if nome not in _cache_arq or _cache_arq[nome][0] != m:
+        with open(cam, "rb") as f:
+            dados = f.read()
+        _cache_arq[nome] = (m, dados, hashlib.sha256(dados).hexdigest()[:16])
+    return _cache_arq[nome]
+
+
+async def estatico(req):
+    nome, tipo = ESTATICOS.get(req.path, ESTATICOS["/"] if not req.path.startswith(("/api", "/img")) else (None, None))
+    if not nome:
+        raise web.HTTPNotFound()
+    try:
+        _, dados, etag = _arquivo(nome)
+    except OSError:
+        raise web.HTTPNotFound() from None
+    if nome in ("index.html", "manifest.webmanifest") and config.SITE_NOME != "Qual Posto?":
+        dados = dados.replace("Qual Posto?".encode(), json.dumps(config.SITE_NOME)[1:-1].encode()) if nome == "manifest.webmanifest" else \
+            dados.replace("Qual Posto?".encode(), __import__("html").escape(config.SITE_NOME).encode())
+        etag = hashlib.sha256(dados).hexdigest()[:16]
+    if req.headers.get("If-None-Match") == etag:
+        return web.Response(status=304)
+    cache = "no-cache" if nome in ("index.html", "sw.js", "manifest.webmanifest") else "public, max-age=3600"
+    return web.Response(body=dados, content_type=tipo.split(";")[0], charset="utf-8" if "charset" in tipo else None,
+                        headers={"ETag": etag, "Cache-Control": cache})
+
+
+async def img_anuncio(req):
+    nome = req.match_info["nome"]
+    if not re.fullmatch(r"[0-9a-f]{24}\.webp", nome):
+        raise web.HTTPNotFound()
+    cam = os.path.join(anuncios.pasta(), nome)
+    if not os.path.exists(cam):
+        raise web.HTTPNotFound()
+    with open(cam, "rb") as f:
+        return web.Response(body=f.read(), content_type="image/webp", headers={"Cache-Control": "public, max-age=86400"})
+
+
+async def pagina_texto(req):
+    return web.Response(text=termos.pagina(req.match_info["nome"]), content_type="text/html", charset="utf-8",
+                        headers={"Cache-Control": "public, max-age=600"})
+
+
+# ------------------------------------------------------------------ tarefas em segundo plano
+async def _tarefa(nome, coro):
+    try:
+        await coro
+    except Exception as e:  # noqa: BLE001
+        log.warning("tarefa %s: %s %s", nome, type(e).__name__, str(e)[:120])
+
+
+def _idade(chave):
+    return time.time() - float(banco.ajuste(chave, "0") or 0)
+
+
+async def tarefas():
+    await asyncio.sleep(5)
+    while True:
+        if _idade("municipios_em") > 90 * 86400 or not banco.q1("SELECT 1 FROM cidades LIMIT 1"):
+            await _tarefa("municipios", anp.atualizar_municipios(_http))
+        if _idade("cadastro_em") > 7 * 86400 and banco.q1("SELECT 1 FROM cidades LIMIT 1"):
+            await _tarefa("cadastro", anp.atualizar_cadastro(_http))
+        if _idade("levantamento_em") > 24 * 3600 and banco.q1("SELECT 1 FROM postos LIMIT 1"):
+            await _tarefa("levantamento", anp.atualizar_levantamento(_http))
+        await _tarefa("geo", geo.trabalhar_geo(_http))
+        await _tarefa("alertas", asyncio.to_thread(push.verificar_alertas))
+        if _idade("limpeza_em") > 86400:
+            agora = time.time()
+            banco.ex("DELETE FROM sessoes WHERE expira<?", agora)
+            banco.ex("DELETE FROM codigos WHERE expira<?", agora)
+            banco.ex("DELETE FROM estat WHERE dia<?", (hoje().replace(year=hoje().year - 2)).isoformat())
+            banco.ex("DELETE FROM auditoria WHERE quando<?", agora - 400 * 86400)
+            banco.ex("DELETE FROM cache WHERE chave LIKE 'nota:%' AND ts<?", agora - 120 * 86400)
+            banco.ajuste_set("limpeza_em", str(agora))
+        await asyncio.sleep(120)
+
+
+# ------------------------------------------------------------------ app
+def criar_app(http=None, com_tarefas=True):
+    global _http
+    _http = http
+    app = web.Application(middlewares=[cabecalhos], client_max_size=4 * 1024 * 1024)
+    r = app.router
+    for rota_, f in [("/api/publico", publico), ("/api/eu/dados", eu_dados), ("/api/cidades", cidades), ("/api/perto", perto),
+                     ("/api/cidade/{ibge:\\d+}", cidade), ("/api/posto/{id:\\d+}", posto_ver), ("/api/lugares", lugares),
+                     ("/api/meus", meus), ("/api/eu/aparelhos", eu_aparelhos), ("/api/ranking", ranking_ver), ("/api/portal", portal_painel), ("/api/admin/estado", admin_estado),
+                     ("/api/admin/resumo", admin_resumo), ("/api/admin/precos", admin_precos), ("/api/admin/anuncios", admin_anuncios),
+                     ("/api/admin/auditoria", admin_auditoria), ("/api/admin/postos", admin_postos), ("/api/interno/cidade", interno)]:
+        r.add_get(rota_, f)
+    for rota_, f in [("/api/entrar/codigo", pedir_codigo), ("/api/entrar", entrar), ("/api/sair", sair), ("/api/eu/apagar", eu_apagar),
+                     ("/api/eu/cidade", eu_cidade), ("/api/eu/foto", eu_foto), ("/api/eu/aparelhos/sair", eu_aparelhos_sair), ("/api/eu/apelido", eu_apelido), ("/api/clique", clique), ("/api/rota", rota), ("/api/informar", informar),
+                     ("/api/nota", ler_nota), ("/api/placa", ler_placa), ("/api/votar", votar), ("/api/avaliar", avaliar),
+                     ("/api/favorito", favoritar), ("/api/alerta", alerta), ("/api/push", push_assinar),
+                     ("/api/portal/cadastro", portal_cadastro), ("/api/portal/entrar", portal_entrar),
+                     ("/api/portal/totp/iniciar", portal_totp_iniciar), ("/api/portal/totp/ativar", portal_totp_ativar),
+                     ("/api/portal/precos", portal_precos), ("/api/portal/dados", portal_dados), ("/api/portal/senha", portal_senha),
+                     ("/api/portal/destaque", portal_destaque), ("/api/admin/entrar", admin_entrar), ("/api/admin/conta", admin_conta),
+                     ("/api/admin/preco", admin_preco), ("/api/admin/anuncio", admin_anuncio)]:
+        r.add_post(rota_, f)
+    r.add_get("/r/{id:\\d+}", redirecionar)
+    r.add_get("/img/a/{nome}", img_anuncio)
+    r.add_get("/f/{tok}.webp", foto_publica)
+    r.add_get("/{nome:termos|privacidade|cookies}", pagina_texto)
+    r.add_get("/{tail:.*}", estatico)
+
+    async def ligar(app_):
+        if com_tarefas:
+            app_["tarefas"] = asyncio.create_task(tarefas())
+
+    async def desligar(app_):
+        if app_.get("tarefas"):
+            app_["tarefas"].cancel()
+    app.on_startup.append(ligar)
+    app.on_cleanup.append(desligar)
+    return app
+
+
+def main():
+    import httpx
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    if len(config.SEGREDO) < 32:
+        raise SystemExit("Defina SEGREDO no .env (64 caracteres aleatórios).")
+    banco.abrir()
+    http = httpx.AsyncClient(headers={"User-Agent": f"{config.SITE_NOME} (+{config.SITE_URL})"})
+    web.run_app(criar_app(http), host="127.0.0.1", port=config.PORTA, access_log=None, print=None)
+
+
+if __name__ == "__main__":
+    main()

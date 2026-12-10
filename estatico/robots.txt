@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /$
+Allow: /termos
+Allow: /privacidade
+Disallow: /api/
+Disallow: /r/
