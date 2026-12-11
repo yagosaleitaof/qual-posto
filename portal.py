@@ -70,6 +70,8 @@ async def cadastro(http, c):
                    "VALUES (?,?,?,?,?,?,?,?,?,?,?)", cnpj, p["id"], receita or p["razao"], resp, email, tel, h, sal, "pendente",
                    time.time(), contas.TERMOS_VERSAO)
     banco.auditar(f"posto:{cid}", "cadastro", cnpj)
+    import convites
+    convites.cadastrou(p["id"])
     await _avisar_admin(http, f"{config.SITE_NOME}: novo posto para aprovar",
                         f"{p['razao']} (CNPJ {cnpj}) pediu cadastro. Responsável: {resp}. Aprove no painel do administrador.")
     return {"ok": True, "mensagem": "Cadastro enviado. Vamos conferir os dados e você recebe um e-mail quando for aprovado."}

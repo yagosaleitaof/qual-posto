@@ -343,3 +343,11 @@ body.texto-legal { background: var(--bg); }
 
 html, body { overflow-x: clip; } /* nada empurra a página para o lado */
 .cel-comb { text-align: center; align-items: center; } /* todas as células iguais, com ou sem preço */
+.duas-bts { display: flex; gap: 6px; flex-wrap: wrap; } .duas-bts a.mini { text-decoration: none; }
+.pedido-anuncio.contador { opacity: .7; }
+.carta-convite { max-width: 680px; margin: 0 auto; background: #fff; color: #111; padding: 28px; border-radius: 14px; border: 1px solid var(--linha); }
+.carta-convite h1 { color: #0B3B5B; } .carta-de { color: #F5B324; font-weight: 800; }
+.carta-qr { display: flex; gap: 18px; align-items: center; margin: 18px 0; } .carta-qr img { width: 180px; height: 180px; }
+.carta-qr code { word-break: break-all; font-size: 13px; }
+@media print { .topo, .nav-baixo, footer, .rodape, .nao-imprimir, #aviso, .cookies { display: none !important; } main { padding: 0 !important; }
+  .carta-convite { border: 0; } }

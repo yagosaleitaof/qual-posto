@@ -52,6 +52,8 @@ CREATE INDEX IF NOT EXISTS ix_pontos_usuario ON pontos(usuario);
 CREATE TABLE IF NOT EXISTS fotos (usuario INTEGER PRIMARY KEY, tok TEXT UNIQUE, img BLOB, origem TEXT, versao INTEGER);
 CREATE TABLE IF NOT EXISTS cache (chave TEXT PRIMARY KEY, valor TEXT, ts REAL);
 CREATE TABLE IF NOT EXISTS ajustes (chave TEXT PRIMARY KEY, valor TEXT);
+CREATE TABLE IF NOT EXISTS convites (posto INTEGER PRIMARY KEY, email TEXT, telefone TEXT, contador INTEGER DEFAULT 0,
+  status TEXT DEFAULT 'novo', canal TEXT, token TEXT UNIQUE, criado REAL, convidado_em REAL, abriu_em REAL);
 CREATE TABLE IF NOT EXISTS anuncie (id INTEGER PRIMARY KEY, criado REAL, nome TEXT, empresa TEXT, cidade TEXT, contato TEXT,
   tipo TEXT, mensagem TEXT, status TEXT DEFAULT 'novo');
 """

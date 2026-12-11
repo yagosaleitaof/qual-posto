@@ -589,6 +589,35 @@ async def principal():
         dest = banco.q1("SELECT cidade, uf FROM anuncios WHERE tipo='destaque'")
         checa(dest["cidade"] == 2400208 and dest["uf"] == "RN", "destaque usa a cidade do próprio posto")
 
+        # --- convites para os postos
+        planilha = ("cidade;posto;razao_social;bandeira;endereco;bairro;cnpj;situacao;email;telefone_1;telefone_2;provavel_contador;consultado\n"
+                    "Açu;Posto Dois;POSTO DOIS LTDA;;BR 304;;22333444000181;ATIVA;dono@postodois.com.br;8433310000;84999990000;;sim\n"
+                    "Açu;Posto Tres;POSTO TRES LTDA;;RUA C;;33444555000181;ATIVA;contabil@escritorio.com;8433320000;;sim;sim\n"
+                    "X;Fantasma;X;;;;99999999000199;ATIVA;;;;;\n")
+        s, j, _ = await a.post("/api/admin/convites/importar", {"csv": planilha})
+        checa(s in (401, 403), "importar convites só para o admin")
+        s, j, _ = await adm.post("/api/admin/convites/importar", {"csv": planilha})
+        checa(s == 200 and "2 postos novos" in j["mensagem"] and "1 CNPJ" in j["mensagem"], f"planilha de contatos importada ({j})")
+        s, j, _ = await adm.get("/api/admin/convites?uf=RN&sem_contador=1")
+        dois = [x for x in j["itens"] if x["cnpj"] == "22333444000181"]
+        checa(s == 200 and dois and all(x["cnpj"] != "33444555000181" for x in j["itens"]), "filtro esconde contato de contador")
+        checa(dois and dois[0]["telefone"] == "84999990000" and dois[0]["whats"], "prefere o celular (WhatsApp) ao fixo")
+        tok = dois[0]["link"].rsplit("/", 1)[1]
+        await adm.post("/api/admin/convites/marcar", {"posto": dois[0]["posto"], "status": "convidado", "canal": "whatsapp"})
+        s, _, r = await a.get(f"/c/{tok}")
+        checa(s == 302 and r.headers["Location"] == f"/#/portal/cadastro/{tok}", "link do convite leva ao cadastro do portal")
+        s, j, _ = await a.get(f"/api/convite?t={tok}")
+        checa(s == 200 and j["cnpj"] == "22333444000181", "cadastro recebe o CNPJ do convite")
+        checa(banco.q1("SELECT status FROM convites WHERE token=?", tok)["status"] == "abriu", "convite marcado como aberto")
+        import convites as _cv
+        _cv.cadastrou(dois[0]["posto"])
+        checa(banco.q1("SELECT status FROM convites WHERE token=?", tok)["status"] == "cadastrou", "cadastro do posto fecha o convite")
+        s, txt, _ = await a.get(f"/c/{tok}/sair")
+        checa(s == 200 and "não vai mais receber" in txt and banco.q1("SELECT status FROM convites WHERE token=?", tok)["status"] == "sair",
+              "link de sair funciona")
+        s, j, _ = await adm.get(f"/api/admin/convites/carta?posto={dois[0]['posto']}")
+        checa(s == 200 and j["qr"].startswith("data:image/svg+xml") and j["link"].endswith(tok), "carta com QR do convite")
+
         # --- moderação
         s, j, _ = await adm.get("/api/admin/precos")
         checa(s == 200 and j["itens"], "admin lista preços recentes")

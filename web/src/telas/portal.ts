@@ -16,8 +16,9 @@ interface Painel {
 
 function cor(c: string): HTMLElement { const i = el("i"); i.style.background = c; return i; }
 
-export async function portal(main: HTMLElement): Promise<void> {
+export async function portal(main: HTMLElement, convite?: string): Promise<void> {
   limpar(main);
+  if (convite) { telaCadastro(main, convite); return; }
   let d: Painel | null = null;
   try { d = await get<Painel>("/api/portal"); } catch { d = null; }
   if (!d) { telaEntrar(main); return; }
@@ -49,10 +50,21 @@ function telaEntrar(main: HTMLElement): void {
     botao("Cadastrar meu posto", "bt2", () => telaCadastro(main))));
 }
 
-function telaCadastro(main: HTMLElement): void {
+function telaCadastro(main: HTMLElement, convite?: string): void {
   limpar(main);
   add(main, cabecalho("Cadastrar posto", "O CNPJ precisa estar no cadastro de postos autorizados da ANP."));
   const cnpj = entrada("text", { inputmode: "numeric", placeholder: "00.000.000/0000-00" });
+  if (convite) {
+    // veio pelo link do convite: CNPJ já preenchido e o que o posto ganha
+    get<{ cnpj: string; nome: string }>("/api/convite?t=" + encodeURIComponent(convite)).then((c) => {
+      cnpj.value = c.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+      main.insertBefore(cartao(el("h3", null, `Convite para ${c.nome}`),
+        add(el("ul", "lista-simples"), el("li", null, "Grátis: vocês mesmos informam o preço, quando mudar."),
+          el("li", null, "Selo de posto verificado e preço oficial no lugar do informado por terceiros."),
+          el("li", null, "Aparece no mapa e na rota de quem procura onde abastecer.")),
+        el("p", "dica", "Preencha abaixo. Conferimos os dados e liberamos o acesso por e-mail.")), main.children[1] || null);
+    }).catch(() => undefined);
+  }
   const resp = entrada("text", { autocomplete: "name" });
   const email = entrada("email", { autocomplete: "email" });
   const tel = entrada("tel", { autocomplete: "tel", placeholder: "(84) 99999-0000" });

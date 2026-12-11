@@ -21,6 +21,7 @@ from aiohttp import web
 
 import anp
 import anuncios
+import convites
 import banco
 import config
 import contas
@@ -845,6 +846,60 @@ async def img_anuncio(req):
         return web.Response(body=f.read(), content_type="image/webp", headers={"Cache-Control": "public, max-age=86400"})
 
 
+async def convite_abrir(req):
+    """Link do convite enviado ao posto: conta como aberto e leva ao cadastro do portal com o CNPJ preenchido."""
+    tok = req.match_info["tok"]
+    cv = convites.abrir(tok) if re.fullmatch(r"[A-Za-z0-9_-]{8,20}", tok) else None
+    raise web.HTTPFound(f"/#/portal/cadastro/{tok}" if cv else "/#/portal")
+
+
+async def convite_sair(req):
+    tok = req.match_info["tok"]
+    if re.fullmatch(r"[A-Za-z0-9_-]{8,20}", tok):
+        convites.sair(tok)
+    html = (f'<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            f'<title>{config.SITE_NOME}</title><link rel="stylesheet" href="/app.css"></head><body class="texto-legal"><main class="legal">'
+            f'<h1>Pronto</h1><p>Este posto não vai mais receber convites do {config.SITE_NOME}.</p><p><a href="/">Ir para o site</a></p></main></body></html>')
+    return web.Response(text=html, content_type="text/html", charset="utf-8")
+
+
+@api()
+def convite_dados(req, s, _):
+    tok = req.query.get("t", "")
+    cv = banco.q1("SELECT p.cnpj, COALESCE(p.fantasia, p.razao) nome FROM convites cv JOIN postos p ON p.id=cv.posto WHERE token=?", tok) \
+        if re.fullmatch(r"[A-Za-z0-9_-]{8,20}", tok) else None
+    if not cv:
+        raise ValueError("Convite não encontrado.")
+    return {"cnpj": cv["cnpj"], "nome": cv["nome"]}
+
+
+@api("a")
+def admin_convites(req, s, _):
+    q = req.query
+    return convites.listar(q.get("uf", ""), q.get("cidade", ""), q.get("status", ""), q.get("sem_contador") == "1", q.get("q", ""))
+
+
+@api("a", escrita=True, max_kb=1500)
+def admin_convites_importar(req, s, c):
+    banco.auditar(_quem(s), "convites_importar")
+    return convites.importar(str(c.get("csv") or ""))
+
+
+@api("a", escrita=True)
+def admin_convites_marcar(req, s, c):
+    return convites.marcar(c.get("posto"), c.get("status"), str(c.get("canal") or ""))
+
+
+@api("a")
+def admin_convite_carta(req, s, _):
+    cv = banco.q1("SELECT cv.token, COALESCE(p.fantasia, p.razao) nome, p.endereco, ci.nome cidade, ci.uf FROM convites cv "
+                  "JOIN postos p ON p.id=cv.posto JOIN cidades ci ON ci.ibge=p.cidade WHERE cv.posto=?", int(req.query.get("posto") or 0))
+    if not cv:
+        raise ValueError("Posto sem convite.")
+    link = f"{config.SITE_URL}/c/{cv['token']}"
+    return {**cv, "link": link, "qr": contas.qr_svg(link)}
+
+
 async def pagina_texto(req):
     return web.Response(text=termos.pagina(req.match_info["nome"]), content_type="text/html", charset="utf-8",
                         headers={"Cache-Control": "public, max-age=600"})
@@ -900,7 +955,8 @@ def criar_app(http=None, com_tarefas=True):
                      ("/api/meus", meus), ("/api/eu/aparelhos", eu_aparelhos), ("/api/ranking", ranking_ver), ("/api/portal", portal_painel), ("/api/admin/estado", admin_estado),
                      ("/api/admin/resumo", admin_resumo), ("/api/admin/precos", admin_precos), ("/api/admin/anuncios", admin_anuncios),
                      ("/api/admin/auditoria", admin_auditoria), ("/api/admin/postos", admin_postos), ("/api/interno/cidade", interno),
-                     ("/api/admin/acessos", admin_acessos), ("/api/anuncios", anuncios_tela), ("/api/admin/anuncie", admin_anuncie)]:
+                     ("/api/admin/acessos", admin_acessos), ("/api/convite", convite_dados), ("/api/admin/convites", admin_convites),
+                     ("/api/admin/convites/carta", admin_convite_carta), ("/api/anuncios", anuncios_tela), ("/api/admin/anuncie", admin_anuncie)]:
         r.add_get(rota_, f)
     for rota_, f in [("/api/entrar/codigo", pedir_codigo), ("/api/entrar", entrar), ("/api/sair", sair), ("/api/eu/apagar", eu_apagar),
                      ("/api/eu/cidade", eu_cidade), ("/api/eu/foto", eu_foto), ("/api/eu/aparelhos/sair", eu_aparelhos_sair), ("/api/eu/apelido", eu_apelido), ("/api/clique", clique), ("/api/rota", rota), ("/api/informar", informar),
@@ -912,12 +968,15 @@ def criar_app(http=None, com_tarefas=True):
                      ("/api/portal/destaque", portal_destaque), ("/api/admin/entrar", admin_entrar), ("/api/admin/conta", admin_conta),
                      ("/api/admin/preco", admin_preco), ("/api/admin/anuncio", admin_anuncio),
                      ("/api/anuncie", anuncie), ("/api/admin/anuncie/status", admin_anuncie_status),
-                     ("/api/admin/esquecer", admin_esquecer)]:
+                     ("/api/admin/esquecer", admin_esquecer),
+                     ("/api/admin/convites/importar", admin_convites_importar), ("/api/admin/convites/marcar", admin_convites_marcar)]:
         r.add_post(rota_, f)
     r.add_get("/r/{id:\\d+}", redirecionar)
     r.add_get("/img/a/{nome}", img_anuncio)
     r.add_get("/f/{tok}.webp", foto_publica)
     r.add_get("/{nome:termos|privacidade|cookies}", pagina_texto)
+    r.add_get("/c/{tok}/sair", convite_sair)
+    r.add_get("/c/{tok}", convite_abrir)
     r.add_get("/{tail:.*}", estatico)
 
     async def ligar(app_):

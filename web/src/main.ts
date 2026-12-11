@@ -1,7 +1,7 @@
 // Entrada da tela: cabeçalho, navegação, rotas (#/...), aviso de cookies e service worker.
 import { add, botao, el, limpar, link } from "./dom";
 import { E, carregarPublico, ir, preferencia, setPreferencia } from "./estado";
-import { admin } from "./telas/admin";
+import { admin, cartaConvite } from "./telas/admin";
 import { anuncie } from "./telas/anuncie";
 import { conta, entrar } from "./telas/conta";
 import { informar } from "./telas/informar";
@@ -79,8 +79,8 @@ async function rotear(main: HTMLElement): Promise<void> {
       case "ranking": await ranking(main); faixaAnuncios(main, "ranking"); break;
       case "conta": await conta(main); break;
       case "entrar": if (E.pub?.eu) ir(partes.slice(1).join("/")); else entrar(main, partes.slice(1).join("/")); break;
-      case "portal": await portal(main); break;
-      case "admin": await admin(main); break;
+      case "portal": await portal(main, partes[1] === "cadastro" ? partes[2] : undefined); break;
+      case "admin": if (partes[1] === "carta") await cartaConvite(main, Number(partes[2])); else await admin(main); break;
       case "sobre": sobre(main); break;
       case "anuncie": anuncie(main); break;
       default: ir("");

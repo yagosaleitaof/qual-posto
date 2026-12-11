@@ -1,6 +1,6 @@
 // Painel do administrador: aprovar postos, moderar preços, anúncios (com imagem), auditoria.
 import { get, post } from "../api";
-import { add, aviso, botao, campo, cartao, dataBr, el, entrada, limpar, litro, ocupado, reduzirFoto, seletor } from "../dom";
+import { add, aviso, botao, campo, cartao, dataBr, el, entrada, limpar, link, litro, ocupado, reduzirFoto, seletor } from "../dom";
 import { ir } from "../estado";
 import { buscaCidade, cabecalho } from "../ui";
 
@@ -26,10 +26,10 @@ export async function admin(main: HTMLElement): Promise<void> {
   const abas = el("div", "alterna");
   const corpo = el("div");
   const telas: Record<string, () => Promise<void> | void> = {
-    acessos: () => acessos(corpo), postos: () => pendentes(corpo, r), precos: () => precos(corpo), anuncios: () => anuncios(corpo),
+    acessos: () => acessos(corpo), convites: () => convitesTela(corpo), postos: () => pendentes(corpo, r), precos: () => precos(corpo), anuncios: () => anuncios(corpo),
     pedidos: () => pedidos(corpo), auditoria: () => auditoria(corpo),
   };
-  [["acessos", "Acessos"], ["postos", "Postos"], ["precos", "Preços"], ["anuncios", "Anúncios"], ["pedidos", "Pedidos de anúncio"], ["auditoria", "Auditoria"]].forEach(([k2, t]) => {
+  [["acessos", "Acessos"], ["convites", "Convites"], ["postos", "Postos"], ["precos", "Preços"], ["anuncios", "Anúncios"], ["pedidos", "Pedidos de anúncio"], ["auditoria", "Auditoria"]].forEach(([k2, t]) => {
     const b = botao(t, "", () => { abas.querySelectorAll("button").forEach((x) => x.classList.remove("ativo")); b.classList.add("ativo"); telas[k2](); });
     abas.appendChild(b);
   });
@@ -230,4 +230,93 @@ async function pedidos(c: HTMLElement): Promise<void> {
       add(el("div"), el("span", null, p.nome + " — "), cont), p.mensagem ? el("p", "dica", p.mensagem) : null, st));
   });
   c.appendChild(box);
+}
+
+// ------------------------------------------------------------------ convites para os postos
+interface Convite { posto: number; nome: string; razao: string; cnpj: string; bandeira: string; endereco: string; cidade: string; uf: string;
+  email: string; telefone: string; contador: number; status: string; canal: string | null; link: string; sair_link: string; whats: boolean }
+
+const TXT_PADRAO = "Olá, equipe do {posto}! Sou o Yago, de Assú, criador do Qual Posto?, site gratuito que mostra o preço do combustível posto a posto no RN. " +
+  "O {posto} já aparece lá. Com um cadastro grátis, vocês mesmos informam o preço (quando mudar), ganham o selo de posto verificado e aparecem no mapa " +
+  "e na rota de quem procura onde abastecer. Cadastro em 2 minutos: {link}\n\nPeguei este contato no cadastro público do CNPJ. Se não quiser mais mensagens, é só responder \"sair\".";
+
+function textoConvite(c: Convite): string {
+  let t = TXT_PADRAO;
+  try { t = localStorage.getItem("qp-convite-txt") || TXT_PADRAO; } catch { /* sem armazenamento */ }
+  return t.replace(/\{posto\}/g, c.nome).replace(/\{link\}/g, c.link).replace(/\{sair\}/g, c.sair_link).replace(/\{cidade\}/g, c.cidade);
+}
+
+async function convitesTela(c: HTMLElement): Promise<void> {
+  limpar(c);
+  const filtroCid = entrada("text", { placeholder: "Cidade (ex.: Assú)" });
+  const filtroSt = seletor([["", "Todas as situações"], ["novo", "Não convidados"], ["convidado", "Convidados"], ["abriu", "Abriram o link"],
+    ["cadastrou", "Cadastraram"], ["sair", "Pediram para sair"]], "novo");
+  const semCont = entrada("checkbox", {}); semCont.checked = true;
+  const lista = el("div");
+  const resumo = el("div", "resumo");
+  // importar a planilha gerada na VM
+  const arq = entrada("file", { accept: ".csv,text/csv" });
+  const btImp = botao("Importar planilha", "bt2", async () => {
+    const f = arq.files?.[0]; if (!f) { aviso("Escolha o arquivo contatos_postos_RN….csv", true); return; }
+    ocupado(btImp, true);
+    try { const r = await post<{ mensagem: string }>("/api/admin/convites/importar", { csv: await f.text() }); aviso(r.mensagem); await carregar(); }
+    catch (e) { aviso((e as Error).message, true); } finally { ocupado(btImp, false); }
+  });
+  const txt = el("textarea", null, null, { rows: "6" }) as HTMLTextAreaElement;
+  try { txt.value = localStorage.getItem("qp-convite-txt") || TXT_PADRAO; } catch { txt.value = TXT_PADRAO; }
+  txt.addEventListener("change", () => { try { localStorage.setItem("qp-convite-txt", txt.value); } catch { /* */ } });
+  const det = add(el("details", "cartao"), el("summary", null, "✏️ Texto do convite e importar planilha"),
+    el("p", "dica", "Use {posto}, {cidade} e {link}. O texto fica salvo neste navegador."), txt,
+    el("p", "dica", "Planilha: o arquivo contatos_postos_RN_emails.csv (ou contatos_postos_RN.csv) gerado na VM."), add(el("div", "duas"), arq, btImp));
+  add(c, resumo, det, cartao(add(el("div", "duas"), filtroCid, filtroSt),
+    add(el("label", "chk"), semCont, " Esconder contatos que parecem ser de contador (repetidos ou de escritório)"),
+    botao("Filtrar", "bt2", () => carregar())), lista);
+
+  async function carregar(): Promise<void> {
+    limpar(lista);
+    const r = await get<{ itens: Convite[]; resumo: Record<string, number>; total: number }>(
+      `/api/admin/convites?uf=RN&cidade=${encodeURIComponent(filtroCid.value)}&status=${filtroSt.value}&sem_contador=${semCont.checked ? 1 : 0}`);
+    const k = (t: string, v: number) => add(el("div", "kpi"), el("small", null, t), el("b", null, String(v)));
+    limpar(resumo).append(k("Postos na lista", r.total), k("Convidados", r.resumo.convidado + r.resumo.abriu + r.resumo.cadastrou),
+      k("Abriram o link", r.resumo.abriu + r.resumo.cadastrou), k("Cadastraram", r.resumo.cadastrou));
+    if (!r.total) { lista.appendChild(cartao(el("p", "dica", "Importe a planilha de contatos para começar."))); return; }
+    if (!r.itens.length) { lista.appendChild(cartao(el("p", "dica", "Nenhum posto com esse filtro."))); return; }
+    const box = cartao(el("p", "dica", `${r.itens.length} posto(s). Envie um por um: o botão abre o WhatsApp ou o e-mail com o texto pronto e marca como convidado.`));
+    r.itens.forEach((cv) => {
+      const marcar = (canal: string) => post("/api/admin/convites/marcar", { posto: cv.posto, status: "convidado", canal }).catch(() => undefined);
+      const fone = cv.telefone ? `(${cv.telefone.slice(0, 2)}) ${cv.telefone.slice(2, -4)}-${cv.telefone.slice(-4)}` : "";
+      const bts = el("div", "duas-bts");
+      if (cv.whats) bts.appendChild(link("💬 WhatsApp", `https://wa.me/55${cv.telefone}?text=${encodeURIComponent(textoConvite(cv))}`, "mini", true));
+      else if (cv.telefone) bts.appendChild(link("📞 Ligar (fixo)", `tel:+55${cv.telefone}`, "mini"));
+      if (cv.email) bts.appendChild(link("✉️ E-mail", `mailto:${cv.email}?subject=${encodeURIComponent(`${cv.nome} no Qual Posto? — preço oficial e divulgação grátis`)}&body=${encodeURIComponent(textoConvite(cv))}`, "mini"));
+      bts.appendChild(link("🖨️ Carta", `#/admin/carta/${cv.posto}`, "mini"));
+      bts.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => { if (!a.textContent?.includes("Carta")) void marcar(a.textContent?.includes("E-mail") ? "email" : "whatsapp"); }));
+      const st = seletor([["novo", "Não convidado"], ["convidado", "Convidado"], ["abriu", "Abriu o link"], ["cadastrou", "Cadastrou"], ["sair", "Pediu para sair"]], cv.status);
+      st.addEventListener("change", async () => { await post("/api/admin/convites/marcar", { posto: cv.posto, status: st.value }); aviso("Salvo."); });
+      const lk = botao("Copiar link", "mini", async () => { try { await navigator.clipboard.writeText(cv.link); aviso("Link copiado."); } catch { aviso(cv.link); } });
+      bts.appendChild(lk);
+      box.appendChild(add(el("div", "pedido-anuncio" + (cv.contador ? " contador" : "")),
+        add(el("div"), el("b", null, cv.nome), el("span", "dica", ` · ${cv.cidade} · ${cv.bandeira || ""}`)),
+        el("div", "dica", [fone, cv.email, cv.contador ? "⚠️ parece contador" : "", cv.canal ? `enviado por ${cv.canal}` : ""].filter(Boolean).join(" · ") || "sem contato"),
+        bts, st));
+    });
+    lista.appendChild(box);
+  }
+  await carregar();
+}
+
+// Carta para imprimir (Ctrl+P) e entregar no posto, com QR code do link de convite.
+export async function cartaConvite(main: HTMLElement, posto: number): Promise<void> {
+  limpar(main);
+  let d: { nome: string; endereco: string; cidade: string; uf: string; link: string; qr: string };
+  try { d = await get("/api/admin/convites/carta?posto=" + posto); } catch (e) { aviso((e as Error).message, true); return; }
+  add(main, add(el("div", "carta-convite"),
+    el("p", "carta-de", "Qual Posto? · qualposto.usefinai.com.br"),
+    el("h1", null, `Convite para ${d.nome}`), el("p", "dica", `${d.endereco} · ${d.cidade}/${d.uf}`),
+    el("p", null, "O Qual Posto? é um site gratuito que mostra o preço do combustível posto a posto no RN. O seu posto já aparece lá."),
+    el("p", null, "Com um cadastro grátis, vocês mesmos informam o preço (quando mudar), ganham o selo de posto verificado e aparecem no mapa e na rota de quem procura onde abastecer."),
+    add(el("div", "carta-qr"), el("img", null, null, { src: d.qr, alt: "QR code do cadastro" }),
+      add(el("div"), el("b", null, "Aponte a câmera do celular"), el("p", null, "ou acesse:"), el("code", null, d.link))),
+    el("p", "dica", "Dúvidas: responda pelo site, em Anuncie aqui."),
+    add(el("div", "nao-imprimir"), botao("🖨️ Imprimir", "bt", () => window.print()), botao("Voltar", "bt2", () => ir("admin")))));
 }

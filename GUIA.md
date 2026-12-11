@@ -158,3 +158,8 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 ## v27 — responsivo no site todo
 - Varredura automática (servidor de teste + navegador) em todas as telas — início, cidade, mapa, posto, informar, viagem, ranking, conta, entrar, portal, anuncie, sobre, termos, privacidade e as 6 abas do admin — em 360, 768, 1024, 1366 e 1920 px: nenhuma rolagem lateral.
 - Corrigido: campos de foto escondidos empurravam a tela (Informar); abas do admin e chips de combustível quebram linha; chat de anúncio fecha ao trocar de tela; classe `.comb` da lista conflitava com a da página do posto (lista usa `.cel-comb`); cartões lado a lado com a mesma altura, botões no rodapé e células de combustível alinhadas (5 por linha quando cabe); `html, body { overflow-x: clip }`.
+
+## v28 — Convites para os postos
+- `convites.py` + tabela `convites` (posto, email, telefone, contador, status novo·convidado·abriu·cadastrou·sair, canal, token).
+- Admin › Convites: importa a planilha gerada na VM (`contatos_postos_RN*.csv`), filtra por cidade/situação e esconde prováveis contadores (contato repetido em 3+ postos ou e-mail de escritório). Botões: WhatsApp (só celular; texto pronto com o link do posto), Ligar (fixo), E-mail (mailto), Carta para imprimir com QR (`#/admin/carta/<posto>`), Copiar link. Texto do convite editável (fica no navegador).
+- `/c/<token>`: marca "abriu" e abre o cadastro do portal com o CNPJ preenchido (`#/portal/cadastro/<token>`, `GET /api/convite?t=`). `/c/<token>/sair`: para de convidar. Cadastro no portal marca "cadastrou".
