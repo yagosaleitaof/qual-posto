@@ -101,18 +101,11 @@ export function banner(a: Anuncio): HTMLElement {
   return l;
 }
 
-// Anúncios de marca das outras telas (posto, ranking, viagem): "topo" entra logo depois do título; os outros, no fim.
+// Anúncios de marca das outras telas (posto, ranking, viagem): no fim da tela, um abaixo do outro, na ordem do painel.
 export function faixaAnuncios(destino: HTMLElement, tela: string): void {
   const cid = E.cidade?.ibge;
   get<{ itens: Anuncio[] }>(`/api/anuncios?tela=${tela}${cid ? "&cidade=" + cid : ""}`).then((r) => {
-    const fim = el("div", "faixa-anuncios");
-    r.itens.forEach((a) => {
-      if (a.lugar === "topo") {
-        const ref = destino.querySelector(".cab")?.nextSibling || destino.firstChild?.nextSibling || null;
-        destino.insertBefore(add(el("div", "faixa-anuncios"), banner(a)), ref);
-      } else fim.appendChild(banner(a));
-    });
-    if (fim.childNodes.length) destino.appendChild(fim);
+    if (r.itens.length) destino.appendChild(add(el("div", "faixa-anuncios"), ...r.itens.map((a) => banner(a))));
   }).catch(() => undefined);
 }
 

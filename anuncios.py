@@ -21,7 +21,8 @@ from util import UFS, hoje as _hoje, texto
 FIN = {"id": 0, "tipo": "banner", "titulo": "Fin.AI", "texto": "Organize seu dinheiro: gastos, cartões e contas num só lugar.",
        "imagem": "", "link": "", "fixo": True, "formato": "logo"}
 MAX_DESTAQUES = 6
-LUGARES = ("topo", "lista", "lateral", "fim")      # antes dos postos · entre os postos (depois do nº `ordem`) · lateral · fim
+LADOS = ("auto", "esquerda", "direita")  # lado no computador; no celular os anúncios intercalam com os cartões
+MAX_MARCAS = 12
 TELAS = ("lista", "posto", "ranking", "rota")
 
 
@@ -40,7 +41,7 @@ def _ativos(tipo, c, hoje):
 def _pub(a):
     return {"id": a["id"], "tipo": a["tipo"], "titulo": a["titulo"] or "", "texto": a["texto"] or "",
             "imagem": f"/img/a/{a['imagem']}" if a.get("imagem") else "", "link": f"/r/{a['id']}" if a["id"] else config.FIN_LINK,
-            "formato": a.get("formato") or "largo", "lugar": a.get("lugar") or "lista", "ordem": a.get("ordem") or 5}
+            "formato": a.get("formato") or "largo", "lado": a.get("lugar") if a.get("lugar") in LADOS else "auto", "ordem": a.get("ordem") or 5}
 
 
 def destaques(c, itens, hoje=None):
@@ -80,8 +81,9 @@ def banners(c, hoje=None, n=2, fin=True):
 
 
 def para_tela(c, tela, hoje=None):
-    """Anúncios de marca de uma tela, cada um no lugar escolhido no painel. Quando dois disputam o mesmo lugar
-    (mesmo lugar e, entre os postos, mesma posição), o peso sorteia um. Sem nenhum, o do Fin.AI vai para o fim."""
+    """Anúncios de marca de uma tela, em ordem (1 = primeiro; empate sorteado pelo peso). No computador ficam nas
+    laterais (esquerda/direita ou alternando); no celular, um entre cada cartão e o que sobrar no fim.
+    Sem nenhum, aparece o do Fin.AI."""
     hoje = hoje or _hoje()
     h = hoje.isoformat()
     base = ("SELECT * FROM anuncios WHERE tipo='banner' AND ativo=1 AND (inicio IS NULL OR inicio<=?) AND (fim IS NULL OR fim>=?) "
@@ -90,18 +92,14 @@ def para_tela(c, tela, hoje=None):
         ads = banco.q(base + " AND (cidade IS NULL OR cidade=?) AND (uf IS NULL OR uf=?)", h, h, f"%,{tela},%", c["ibge"], c["uf"])
     else:
         ads = banco.q(base + " AND cidade IS NULL AND uf IS NULL", h, h, f"%,{tela},%")
-    grupos = {}
-    for a in ads:
-        lugar = a.get("lugar") if a.get("lugar") in LUGARES else "lista"
-        grupos.setdefault((lugar, (a.get("ordem") or 5) if lugar == "lista" else 0), []).append(a)
+    # empate de ordem: sorteio ponderado pelo peso (quem tem peso maior tende a vir antes)
+    ads.sort(key=lambda a: (a.get("ordem") or 5, -random.random() ** (1 / max(1, a["peso"] or 1))))
     out = []
-    for lista in grupos.values():
-        a = random.choices(lista, weights=[max(1, x["peso"] or 1) for x in lista])[0]
+    for a in ads[:MAX_MARCAS]:
         banco.contar("anuncio_vista", a["id"], hoje)
         out.append(_pub(a))
     if not out:
-        out.append({**_pub(FIN), "lugar": "fim"})
-    out.sort(key=lambda x: (LUGARES.index(x["lugar"]), x["ordem"]))
+        out.append(_pub(FIN))
     return out
 
 
@@ -188,7 +186,7 @@ def salvar(c):
     for d in (ini, fim):
         if d:
             date.fromisoformat(d)
-    lugar = c.get("lugar") if c.get("lugar") in LUGARES else "lista"
+    lugar = c.get("lado") if c.get("lado") in LADOS else "auto"  # guardado na coluna `lugar`
     ordem = max(1, min(50, int(c.get("ordem") or 5)))
     telas = ",".join(t for t in TELAS if t in str(c.get("telas") or ",".join(TELAS)).split(",")) or "lista"
     dados = (tipo, texto(c.get("titulo"), 60), texto(c.get("texto"), 160), _link(c.get("link")), posto, uf, cidade, ini, fim,

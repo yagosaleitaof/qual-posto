@@ -567,16 +567,20 @@ async def principal():
         checa(s == 200 and viu, "anúncios de marca para as outras telas")
         ad_id = banco.q1("SELECT id FROM anuncios WHERE titulo='Arte do Sabor'")["id"]
         s, j, _ = await adm.post("/api/admin/anuncio", {"id": ad_id, "tipo": "banner", "titulo": "Arte do Sabor", "uf": "RN", "cidade": 2400208,
-                                                       "lugar": "lista", "ordem": 1, "telas": "lista,ranking"})
+                                                       "lado": "direita", "ordem": 1, "telas": "lista,ranking"})
         checa(s == 200, "posição e telas do anúncio salvas")
         s, j, _ = await a.get("/api/cidade/2400208?produto=todos")
         arte = [x for x in j["banners"] if x["titulo"] == "Arte do Sabor"]
-        checa(arte and arte[0]["lugar"] == "lista" and arte[0]["ordem"] == 1, "lista traz o lugar e a posição escolhidos")
+        checa(arte and arte[0]["lado"] == "direita" and arte[0]["ordem"] == 1 and j["banners"][0]["titulo"] == "Arte do Sabor",
+              "lista traz o lado escolhido e respeita a ordem (1 = primeiro)")
         s, j, _ = await a.get("/api/anuncios?cidade=2400208&tela=posto")
         checa(all(x["titulo"] != "Arte do Sabor" for x in j["itens"]), "anúncio não aparece na tela que foi desmarcada")
-        await adm.post("/api/admin/anuncio", {"tipo": "banner", "titulo": "Concorrente", "uf": "RN", "cidade": 2400208, "lugar": "lista", "ordem": 1, "peso": 1})
+        await adm.post("/api/admin/anuncio", {"tipo": "banner", "titulo": "Concorrente", "uf": "RN", "cidade": 2400208, "ordem": 2, "peso": 1})
         s, j, _ = await a.get("/api/cidade/2400208?produto=todos")
-        checa(sum(1 for x in j["banners"] if x["lugar"] == "lista" and x["ordem"] == 1) == 1, "dois anúncios no mesmo lugar: o peso sorteia um")
+        tit = [x["titulo"] for x in j["banners"]]
+        checa({"Arte do Sabor", "Concorrente", "Oficina Boa"} <= set(tit) and tit.index("Arte do Sabor") < tit.index("Concorrente"),
+              f"todos os anúncios da cidade aparecem, na ordem do painel ({tit})")
+        checa(all(x["lado"] in ("auto", "esquerda", "direita") for x in j["banners"]), "cada anúncio diz o lado no computador")
         s, j, _ = await a.get("/api/anuncios")
         checa(s == 200 and all(x["titulo"] != "Arte do Sabor" for x in j["itens"]), "sem cidade: só anúncios do Brasil (ou o do Fin.AI)")
         s, j, _ = await a.get("/api/cidade/2400208?produto=todos")

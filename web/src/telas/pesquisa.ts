@@ -1,10 +1,11 @@
 // Página principal: preço do combustível por cidade (localização ou busca), do mais barato ao mais caro.
 import { get, post } from "../api";
-import { add, aviso, botao, carregando, cartao, el, limpar, litro, quando, vazio } from "../dom";
+import { add, aviso, botao, campo, carregando, cartao, el, entrada, limpar, litro, ocupado, quando, seletor, vazio } from "../dom";
 import { E, criarMapa, ir, preferencia, setCidade, setPreferencia } from "../estado";
 import type { Cidade, ListaTudo } from "../tipos";
 import { banner, buscaCidade, cartaoPostoTudo, corPreco } from "../ui";
 import { chamadaAnuncie } from "./anuncie";
+import { ativarPush } from "./conta";
 
 export async function pesquisa(main: HTMLElement, ibgeRota?: number): Promise<void> {
   limpar(main);
@@ -34,8 +35,37 @@ export async function pesquisa(main: HTMLElement, ibgeRota?: number): Promise<vo
     }
     setCidade(d.cidade);
     limpar(resultado);
+    const btAlerta = botao("🔔 Avisar quando baixar", "bt2 bt-alerta", () => abrirAlerta());
+    const caixaAlerta = el("div");
+    function abrirAlerta(): void {
+      if (caixaAlerta.firstChild) { limpar(caixaAlerta); return; }
+      if (!E.pub?.eu) {
+        caixaAlerta.appendChild(cartao(el("p", null, "Para receber o aviso no celular, entre com seu e-mail (é rápido, sem senha)."),
+          botao("Entrar e criar alerta", "bt", () => ir("entrar/cidade/" + d.cidade.ibge))));
+        return;
+      }
+      const comPreco = d.produtos.filter((r) => r.menor !== null);
+      const prod = seletor(d.produtos.map((r) => [r.produto, r.nome] as [string, string]), comPreco[0]?.produto || "gasolina");
+      const lim = entrada("text", { inputmode: "decimal", placeholder: "ex.: 6,49" });
+      const sugerir = () => { const r = d.produtos.find((x) => x.produto === prod.value); lim.value = r?.menor ? (Math.max(0, r.menor - 0.1)).toFixed(2).replace(".", ",") : ""; };
+      prod.addEventListener("change", sugerir); sugerir();
+      const ios = /iPhone|iPad/.test(navigator.userAgent) && !(navigator as { standalone?: boolean }).standalone;
+      const bt = botao("Criar alerta", "bt", async () => {
+        ocupado(bt, true);
+        try {
+          const r = await post<{ mensagem: string }>("/api/alerta", { cidade: d.cidade.ibge, produto: prod.value, limite: lim.value });
+          const ok = await ativarPush();
+          limpar(caixaAlerta).appendChild(add(el("div", "alerta ok"), el("b", null, ok ? "✅ Pronto! Avisamos quando aparecer preço de hoje até esse valor." : "✅ " + r.mensagem),
+            ok ? null : el("span", null, ios ? " No iPhone, instale o app (Compartilhar › Adicionar à Tela de Início) para receber avisos." : " Permita as notificações quando o navegador perguntar.")));
+        } catch (e) { aviso((e as Error).message, true); } finally { ocupado(bt, false); }
+      });
+      caixaAlerta.appendChild(add(cartao(el("h3", null, `Alerta de preço em ${d.cidade.nome}`),
+        el("p", "dica", "Avisamos no celular (no máximo 1x por dia) quando alguém informar um preço de hoje igual ou abaixo do valor."),
+        add(el("div", "duas"), campo("Combustível", prod), campo("Avisar quando chegar a", lim)), bt,
+        ios ? el("p", "dica", "iPhone: os avisos só chegam com o app instalado na Tela de Início.") : null)));
+    }
     add(resultado, add(el("div", "titulo-cidade"), el("h1", null, `Combustível em ${d.cidade.nome}/${d.cidade.uf}`),
-      el("p", "sub", d.ultima ? `Última atualização: ${d.ultima_br}` : "Sem preços ainda")));
+      el("p", "sub", d.ultima ? `Última atualização: ${d.ultima_br}` : "Sem preços ainda"), btAlerta), caixaAlerta);
     const comMenor = d.produtos.filter((r) => r.menor !== null);
     if (comMenor.length) {
       resultado.appendChild(add(el("div", "resumo comb-resumo"), ...comMenor.map((r) =>
@@ -78,22 +108,27 @@ export async function pesquisa(main: HTMLElement, ibgeRota?: number): Promise<vo
     }
     if (!d.com_preco) resultado.appendChild(vazio("⛽", "Ainda não há preço informado nesta cidade.",
       botao("Seja o primeiro a informar", "bt", () => ir("informar/" + d.cidade.ibge))));
-    // anúncios de marca no lugar escolhido no painel: topo, entre os postos (depois do nº), lateral ou fim
+    // anúncios de marca. Computador: colunas dos dois lados (lado escolhido no painel ou alternando).
+    // Celular: um entre cada cartão; os que sobrarem, um abaixo do outro no fim. (Os dois arranjos ficam na página e o CSS mostra um.)
     const ads = d.banners;
-    const doLugar = (l: string) => ads.filter((a) => (a.lugar || "lista") === l);
     const lista = el("div", "lista");
-    doLugar("topo").forEach((a) => lista.appendChild(banner(a)));
-    const entre = doLugar("lista");
+    const grade = el("div", "lista-grade");  // em tela larga vira 2 colunas (os anúncios do celular somem lá)
+    lista.appendChild(grade);
     d.postos.forEach((p, i) => {
-      lista.appendChild(cartaoPostoTudo(p, (id) => ir("posto/" + id), d.produtos, d.cidade.nome, i + 1));
-      entre.filter((a) => (a.ordem || 5) === i + 1).forEach((a) => lista.appendChild(banner(a)));
+      grade.appendChild(cartaoPostoTudo(p, (id) => ir("posto/" + id), d.produtos, d.cidade.nome, i + 1));
+      if (ads[i]) grade.appendChild(add(el("div", "anuncio-celular"), banner(ads[i])));
     });
-    entre.filter((a) => (a.ordem || 5) > d.postos.length).forEach((a) => lista.appendChild(banner(a)));
-    doLugar("fim").forEach((a) => lista.appendChild(banner(a)));
-    const lateral = doLugar("lateral");
-    if (lateral.length) {
-      const aside = add(el("aside", "lateral-anuncios", null, { "aria-label": "Anúncios" }), ...lateral.map((a) => banner(a)));
-      resultado.appendChild(add(el("div", "com-lateral"), lista, aside));
+    ads.slice(d.postos.length).forEach((a) => grade.appendChild(add(el("div", "anuncio-celular"), banner(a))));
+    if (ads.length) {
+      const esq = el("aside", "lado-anuncios esq", null, { "aria-label": "Anúncios" });
+      const dir = el("aside", "lado-anuncios dir", null, { "aria-label": "Anúncios" });
+      let alterna = 0;
+      ads.forEach((a) => {
+        const lado = a.lado === "esquerda" ? esq : a.lado === "direita" ? dir : (alterna++ % 2 === 0 ? esq : dir);
+        lado.appendChild(banner(a));
+      });
+      const so = !esq.childNodes.length ? " so-dir" : !dir.childNodes.length ? " so-esq" : "";
+      resultado.appendChild(add(el("div", "com-lados" + so), esq, lista, dir));
     } else resultado.appendChild(lista);
     const refs = d.produtos.filter((r) => r.ref);
     if (refs.length) resultado.appendChild(el("p", "dica", "“ref. ≈” = " + refs[0].ref!.texto + " (só referência, não é o preço do posto)."));

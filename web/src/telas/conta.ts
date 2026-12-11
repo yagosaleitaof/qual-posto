@@ -155,14 +155,15 @@ export function avatar(foto: string, nome: string, grande = false): HTMLElement 
   return el("div", "avatar" + (grande ? " grande" : ""), ini);
 }
 
-async function ativarPush(): Promise<void> {
+export async function ativarPush(): Promise<boolean> {
   try {
-    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !E.pub?.push) return;
-    if (Notification.permission === "denied") { aviso("As notificações estão bloqueadas no navegador.", true); return; }
-    if ((await Notification.requestPermission()) !== "granted") return;
+    if (!("serviceWorker" in navigator) || !("PushManager" in window) || !E.pub?.push) return false;
+    if (Notification.permission === "denied") { aviso("As notificações estão bloqueadas no navegador.", true); return false; }
+    if ((await Notification.requestPermission()) !== "granted") return false;
     const reg = await navigator.serviceWorker.ready;
     const chave = Uint8Array.from(atob(E.pub.push.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - E.pub.push.length % 4) % 4)), (c) => c.charCodeAt(0));
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chave });
     await post("/api/push", sub.toJSON());
-  } catch { /* sem notificação */ }
+    return true;
+  } catch { return false; }
 }

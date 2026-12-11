@@ -78,7 +78,7 @@ async function rotear(main: HTMLElement): Promise<void> {
       case "rota": await rota(main); faixaAnuncios(main, "rota"); break;
       case "ranking": await ranking(main); faixaAnuncios(main, "ranking"); break;
       case "conta": await conta(main); break;
-      case "entrar": if (E.pub?.eu) ir(""); else entrar(main); break;
+      case "entrar": if (E.pub?.eu) ir(partes.slice(1).join("/")); else entrar(main, partes.slice(1).join("/")); break;
       case "portal": await portal(main); break;
       case "admin": await admin(main); break;
       case "sobre": sobre(main); break;

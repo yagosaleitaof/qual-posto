@@ -146,3 +146,11 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 
 ## v24
 - Admin: "Lembrar este aparelho por 30 dias" (sessão `ad`, cookie `__Host-qpad`, prazo fixo de 30 dias contado do código). `admin/estado` reabre o painel direto quando o aparelho lembrado é da mesma conta (auditado como `admin_entrou_aparelho_lembrado`). "Esquecer este aparelho" (`/api/admin/esquecer`). Sair da conta também esquece.
+
+## v25 — anúncios: lados no computador, intercalados no celular
+- `anuncios.para_tela` devolve todos os anúncios de marca da área (até 12), na `ordem` do painel (empate: peso). Coluna `lugar` agora guarda o **lado** (auto · esquerda · direita).
+- Lista: no computador (≥1100 px) duas colunas laterais fixas na rolagem (auto alterna esquerda/direita); no celular um anúncio depois de cada cartão e o resto empilhado no fim. Os dois arranjos estão no HTML e o CSS mostra um. Outras telas: anúncios empilhados no fim.
+
+## v26
+- Alerta de preço na tela da cidade ("🔔 Avisar quando baixar"): combustível + valor (sugere o menor − R$ 0,10), cria o alerta e pede a notificação; sem login leva a `#/entrar/cidade/<ibge>` e volta. Aviso para iPhone (só com o app instalado).
+- Responsivo: `main` 1080 px; lista com anúncios até 1640 px; colunas laterais de 210 px e só a que tem anúncio aparece (`so-esq`/`so-dir`); lista vira 2 colunas quando ela mesma passa de 1000 px (container query); `.duas` empilha abaixo de 420 px. Conferido em 360, 768, 1024, 1366 e 1920 px sem rolagem lateral.

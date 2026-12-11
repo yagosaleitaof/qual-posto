@@ -1,5 +1,5 @@
 export interface Cidade { ibge: number; uf: string; nome: string; lat?: number; lng?: number }
-export interface Anuncio { id: number; tipo: string; titulo: string; texto: string; imagem: string; link: string; formato?: string; lugar?: string; ordem?: number }
+export interface Anuncio { id: number; tipo: string; titulo: string; texto: string; imagem: string; link: string; formato?: string; lado?: string; ordem?: number }
 export interface PostoLista {
   id: number; nome: string; razao: string; bandeira: string; endereco: string; bairro: string; lat: number | null; lng: number | null;
   preco: number | null; dia: string | null; dias: number | null; fonte: string | null; selo: string; preco_id: number | null;

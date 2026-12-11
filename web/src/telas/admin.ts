@@ -122,11 +122,10 @@ async function anuncios(c: HTMLElement, editar?: AnuncioAdm): Promise<void> {
     ini.value = ed.inicio || ""; fim.value = ed.fim || ""; peso.value = String(ed.peso || 5);
   }
   const img = entrada("file", { accept: "image/*" });
-  // posição e telas do anúncio de marca
-  const lugar = seletor([["lista", "Entre os postos"], ["topo", "No topo, antes dos postos"], ["lateral", "Na lateral (computador; no celular vai para o fim)"],
-    ["fim", "No fim da lista"]], ed?.lugar || "lista");
-  const ordem = entrada("number", { min: 1, max: 50, value: ed?.ordem || 3 });
-  const linhaOrdem = campo("Depois de qual posto (nº)", ordem, "Ex.: 3 = entre o 3º e o 4º posto. Se a cidade tiver menos postos, vai para o fim.");
+  // lado no computador (no celular os anúncios intercalam com os cartões) e ordem
+  const lado = seletor([["auto", "Automático (alterna esquerda/direita)"], ["esquerda", "Coluna da esquerda"], ["direita", "Coluna da direita"]],
+    ed?.lugar === "esquerda" || ed?.lugar === "direita" ? ed.lugar : "auto");
+  const ordem = entrada("number", { min: 1, max: 50, value: ed?.ordem || 5 });
   const telasSel = new Set((ed?.telas || "lista,posto,ranking,rota").split(","));
   const telas = add(el("div", "chat-opcoes"), ...([["lista", "Lista de postos"], ["posto", "Página do posto"], ["ranking", "Ranking"], ["rota", "Viagem"]] as [string, string][]).map(([k, t]) => {
     const cb = entrada("checkbox", {}); cb.checked = telasSel.has(k);
@@ -145,7 +144,7 @@ async function anuncios(c: HTMLElement, editar?: AnuncioAdm): Promise<void> {
         link: linkI.value, anunciante: anunciante.value, posto: marca ? null : postoId, ativo: ed ? !!ed.ativo : true,
         uf: marca ? (area.value === "uf" ? uf.value : area.value === "cidade" ? cidade!.uf : "") : "",
         cidade: marca && area.value === "cidade" ? cidade!.ibge : "",
-        inicio: ini.value, fim: fim.value, peso: peso.value, lugar: lugar.value, ordem: ordem.value, telas: [...telasSel].join(","),
+        inicio: ini.value, fim: fim.value, peso: peso.value, lado: lado.value, ordem: ordem.value, telas: [...telasSel].join(","),
         imagem: a ? await reduzirFoto(a, 1200, 0.9) : null });
       aviso(r2.mensagem); anuncios(c);
     } catch (e) { aviso((e as Error).message, true); } finally { ocupado(bt, false); }
@@ -154,29 +153,30 @@ async function anuncios(c: HTMLElement, editar?: AnuncioAdm): Promise<void> {
     campo("Posto", add(el("div", "busca"), busca, sug)));
   const linhaUf = campo("UF", uf); const linhaCid = add(el("div"), buscaCid, cidadeEsc);
   const blocoMarca = add(el("div"), el("p", "dica", "Aparece como num blog: na lista de postos, na página do posto, no ranking e na viagem. Envie a logo (quadrada) ou um banner largo (1200×400)."),
-    campo("Onde aparece", area), linhaUf, linhaCid, campo("Posição na tela", lugar), linhaOrdem, campo("Em quais telas", telas),
-    campo("Peso (1-10, desempate quando dois anúncios pedem o mesmo lugar)", peso), campo("Logo ou banner", img));
+    campo("Onde aparece", area), linhaUf, linhaCid, campo("Lado no computador", lado, "No celular os anúncios aparecem um entre cada posto; se acabarem os postos, ficam um abaixo do outro."),
+    campo("Ordem (1 = aparece primeiro)", ordem), campo("Em quais telas", telas),
+    campo("Peso (1-10, desempate quando dois têm a mesma ordem)", peso), campo("Logo ou banner", img));
   const trocar = () => {
     const marca = tipo.value === "banner";
     blocoPosto.hidden = marca; blocoMarca.hidden = !marca;
-    linhaUf.hidden = area.value !== "uf"; linhaCid.hidden = area.value !== "cidade"; linhaOrdem.hidden = lugar.value !== "lista";
+    linhaUf.hidden = area.value !== "uf"; linhaCid.hidden = area.value !== "cidade";
   };
-  tipo.addEventListener("change", trocar); area.addEventListener("change", trocar); lugar.addEventListener("change", trocar); trocar();
+  tipo.addEventListener("change", trocar); area.addEventListener("change", trocar); trocar();
   add(f, campo("Tipo", tipo), blocoPosto, campo("Nome / título", titulo), campo("Texto", texto), campo("Link (https)", linkI), campo("Anunciante", anunciante),
     blocoMarca, add(el("div", "duas"), campo("Início", ini), campo("Fim", fim)), bt, ed ? botao("Cancelar edição", "bt2", () => anuncios(c)) : null);
   c.appendChild(f);
   const l = cartao(el("h2", null, "Anúncios"));
   if (!r.itens.length) l.appendChild(el("p", "dica", "Nenhum anúncio ainda."));
   r.itens.forEach((a) => {
-    const pos: Record<string, string> = { topo: "topo", lista: `depois do ${a.ordem}º posto`, lateral: "lateral", fim: "fim" };
+    const pos: Record<string, string> = { esquerda: "esquerda", direita: "direita" };
     const onde = a.tipo === "destaque" ? `posto ${a.posto_nome || a.posto} · ${a.cidade_nome || ""}/${a.uf || ""}`
-      : `${a.cidade ? `${a.cidade_nome}/${a.uf}` : a.uf || "Brasil"} · ${pos[a.lugar] || "lista"} · ${(a.telas || "").replace(/,/g, ", ")}`;
+      : `${a.cidade ? `${a.cidade_nome}/${a.uf}` : a.uf || "Brasil"} · ${pos[a.lugar] || "lado automático"} · ordem ${a.ordem} · ${(a.telas || "").replace(/,/g, ", ")}`;
     l.appendChild(add(el("div", "linha-adm"),
       add(el("div", "linha-adm-txt"), a.imagem_url ? el("img", "mini-logo", null, { src: a.imagem_url, alt: "" }) : null,
         add(el("div"), el("b", null, `${a.tipo === "banner" ? "🏷️" : "⭐"} ${a.titulo || a.posto_nome || "(sem título)"} ${a.ativo ? "" : "· pausado"}`),
           el("div", "dica", `${a.anunciante || "—"} · ${onde} · ${a.inicio || "…"} a ${a.fim || "…"} · ${a.vistas || 0} vistas · ${a.cliques || 0} cliques`))),
       add(el("div", "duas"), botao("Editar", "mini", () => { anuncios(c, a); window.scrollTo(0, 0); }),
-        botao(a.ativo ? "Pausar" : "Ativar", "mini", async () => { await post("/api/admin/anuncio", { ...a, ativo: !a.ativo, imagem: null }); anuncios(c); }),
+        botao(a.ativo ? "Pausar" : "Ativar", "mini", async () => { await post("/api/admin/anuncio", { ...a, lado: a.lugar, ativo: !a.ativo, imagem: null }); anuncios(c); }),
         botao("Apagar", "mini perigo", async () => { if (confirm("Apagar este anúncio?")) { await post("/api/admin/anuncio", { apagar: a.id }); anuncios(c); } }))));
   });
   c.appendChild(l);

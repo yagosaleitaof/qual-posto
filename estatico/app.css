@@ -42,7 +42,7 @@ img { max-width: 100%; }
 .nav-topo { display: none; margin-left: auto; gap: 4px; }
 .nav-topo a { color: #cfe3f2; text-decoration: none; padding: 7px 12px; border-radius: 10px; font-weight: 600; }
 .nav-topo a.ativo, .nav-topo a:hover { background: rgba(255,255,255,.12); color: #fff; }
-main { max-width: 920px; margin: 0 auto; padding: 14px 14px 100px; }
+main { max-width: 1080px; margin: 0 auto; padding: 14px 14px 100px; }
 .rodape { max-width: 920px; margin: 0 auto; padding: 0 16px 110px; color: var(--dica); font-size: 12.5px; text-align: center; }
 .rodape a { color: var(--dica); }
 .nav-baixo { position: fixed; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); z-index: 20; display: grid;
@@ -111,7 +111,9 @@ input.codigo { font-size: 26px; letter-spacing: .35em; text-align: center; font-
 .sug { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 11px 14px; border-bottom: 1px solid var(--linha); }
 .sug:hover { background: var(--bg2); } .sug .uf { color: var(--dica); font-size: 12.5px; } .sug.nada { color: var(--dica); }
 .hero { text-align: center; padding: 20px 8px; } .hero h2 { font-size: 22px; } .hero p { color: var(--dica); max-width: 460px; margin: 0 auto 16px; }
-.titulo-cidade { margin: 6px 2px 10px; }
+.titulo-cidade { margin: 6px 2px 10px; display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; }
+.titulo-cidade h1, .titulo-cidade .sub { grid-column: 1; } .titulo-cidade .bt-alerta { grid-column: 2; grid-row: 1 / span 2; white-space: nowrap; }
+@media (max-width: 560px) { .titulo-cidade { grid-template-columns: 1fr; } .titulo-cidade .bt-alerta { grid-column: 1; grid-row: auto; justify-self: start; margin-top: 6px; } }
 .resumo { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
 .resumo .kpi { background: var(--bg); border: 1px solid var(--linha); border-radius: 14px; padding: 10px 12px; }
 .kpi small { display: block; color: var(--dica); font-size: 11.5px; font-weight: 600; } .kpi b { font-size: 18px; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -308,13 +310,29 @@ body.texto-legal { background: var(--bg); }
 .banner.marca .logo.vazio { line-height: 1; padding: 0; }
 .banner.marca .marca-txt span { font-weight: 500; }
 .lista > .banner { margin: 2px 0; }
-.com-lateral { display: grid; gap: 14px; }
-@media (min-width: 1000px) {
-  main:has(.com-lateral) { max-width: 1240px; }
-  .com-lateral { grid-template-columns: minmax(0, 1fr) 280px; align-items: start; }
-  .lateral-anuncios { position: sticky; top: 84px; display: grid; gap: 12px; }
-  .lateral-anuncios .banner.marca { flex-direction: column; align-items: flex-start; padding: 14px; }
-  .lateral-anuncios .banner.marca .logo { width: 100%; height: 140px; flex: none; }
+/* anúncios: computador = colunas dos dois lados; celular = intercalados com os cartões */
+.com-lados { display: block; }
+.lado-anuncios { display: none; }
+.anuncio-celular > .banner { margin: 0; }
+@media (min-width: 1100px) {
+  main:has(.com-lados) { max-width: 1480px; }
+  .com-lados { display: grid; grid-template-columns: 210px minmax(0, 1fr) 210px; gap: 16px; align-items: start; }
+  .com-lados.so-dir { grid-template-columns: minmax(0, 1fr) 210px; } .com-lados.so-esq { grid-template-columns: 210px minmax(0, 1fr); }
+  .lado-anuncios { display: grid; gap: 12px; position: sticky; top: 84px; max-height: calc(100vh - 100px); overflow-y: auto; scrollbar-width: none; }
+  .lado-anuncios:empty { display: none; }
+  .anuncio-celular { display: none; }
+  .lado-anuncios .banner.marca { flex-direction: column; align-items: flex-start; padding: 34px 12px 12px; }
+  .lado-anuncios .banner.marca .logo { width: 100%; height: 120px; flex: none; }
 }
-@media (max-width: 999px) { .lateral-anuncios { display: grid; gap: 10px; } }
+}
 .chk { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border: 1px solid var(--linha); border-radius: 10px; font-size: 14px; } .chk input { width: auto; margin: 0; }
+/* tela larga: postos em duas colunas (a lista mede a si mesma, com ou sem anúncios do lado) */
+.lista { container-type: inline-size; }
+.lista-grade { display: flex; flex-direction: column; gap: 8px; }
+@container (min-width: 1000px) {
+  .lista-grade { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+  .lista-grade > .posto { margin: 0; }
+  .lista-grade > .anuncio-celular { grid-column: 1 / -1; }
+}
+@media (min-width: 1100px) { main:has(.com-lados) { max-width: 1640px; } }
+@media (max-width: 420px) { .duas { grid-template-columns: 1fr; } }
