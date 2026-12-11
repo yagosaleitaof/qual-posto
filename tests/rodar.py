@@ -534,6 +534,43 @@ async def principal():
         checa(s == 404, "caminho de imagem malicioso recusado")
         s, j, _ = await adm.get("/api/admin/anuncios")
         checa(any(x["id"] == aid and x["cliques"] == 1 for x in j["itens"]), "admin vê vistas e cliques")
+        # anúncio de marca com logo, cidade pelo nome (era o erro "invalid literal for int()")
+        buf = io.BytesIO()
+        Image.new("RGBA", (800, 800), (200, 30, 30, 255)).save(buf, "PNG")
+        logo = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+        s, j, _ = await adm.post("/api/admin/anuncio", {"tipo": "banner", "titulo": "Arte do Sabor", "uf": "RN", "cidade": "Açu",
+                                                       "link": "https://api.whatsapp.com/message/N4UDDVQV56HRG1?autoload=1&app_absent=0", "imagem": logo})
+        checa(s == 200, f"anúncio de marca: cidade pelo nome e link do WhatsApp aceitos ({j})")
+        ad = banco.q1("SELECT * FROM anuncios WHERE titulo='Arte do Sabor'")
+        checa(ad["cidade"] == 2400208 and ad["formato"] == "logo", "cidade resolvida pelo nome; imagem quadrada vira logo")
+        s, j, _ = await adm.post("/api/admin/anuncio", {"tipo": "banner", "titulo": "X", "uf": "RN", "cidade": "Cidade Que Não Existe"})
+        checa(s == 400 and "não encontrada" in j["erro"], "cidade inexistente: mensagem clara")
+        s, j, _ = await adm.post("/api/admin/anuncio", {"tipo": "banner", "titulo": "X", "cidade": "Açu"})
+        checa(s == 400 and "UF" in j["erro"], "cidade pelo nome sem UF: pede a UF")
+        viu = False
+        for _ in range(30):  # disputa o mesmo lugar com outro anúncio: o peso sorteia
+            s, j, _ = await a.get("/api/anuncios?cidade=2400208&tela=posto")
+            viu = viu or any(x["titulo"] == "Arte do Sabor" and x["formato"] == "logo" for x in j["itens"])
+        checa(s == 200 and viu, "anúncios de marca para as outras telas")
+        ad_id = banco.q1("SELECT id FROM anuncios WHERE titulo='Arte do Sabor'")["id"]
+        s, j, _ = await adm.post("/api/admin/anuncio", {"id": ad_id, "tipo": "banner", "titulo": "Arte do Sabor", "uf": "RN", "cidade": 2400208,
+                                                       "lugar": "lista", "ordem": 1, "telas": "lista,ranking"})
+        checa(s == 200, "posição e telas do anúncio salvas")
+        s, j, _ = await a.get("/api/cidade/2400208?produto=todos")
+        arte = [x for x in j["banners"] if x["titulo"] == "Arte do Sabor"]
+        checa(arte and arte[0]["lugar"] == "lista" and arte[0]["ordem"] == 1, "lista traz o lugar e a posição escolhidos")
+        s, j, _ = await a.get("/api/anuncios?cidade=2400208&tela=posto")
+        checa(all(x["titulo"] != "Arte do Sabor" for x in j["itens"]), "anúncio não aparece na tela que foi desmarcada")
+        await adm.post("/api/admin/anuncio", {"tipo": "banner", "titulo": "Concorrente", "uf": "RN", "cidade": 2400208, "lugar": "lista", "ordem": 1, "peso": 1})
+        s, j, _ = await a.get("/api/cidade/2400208?produto=todos")
+        checa(sum(1 for x in j["banners"] if x["lugar"] == "lista" and x["ordem"] == 1) == 1, "dois anúncios no mesmo lugar: o peso sorteia um")
+        s, j, _ = await a.get("/api/anuncios")
+        checa(s == 200 and all(x["titulo"] != "Arte do Sabor" for x in j["itens"]), "sem cidade: só anúncios do Brasil (ou o do Fin.AI)")
+        s, j, _ = await a.get("/api/cidade/2400208?produto=todos")
+        checa(any(x["id"] == T and x.get("destaque") for x in j["postos"]) and j["patrocinados"][0]["id"] == T,
+              "posto assinante fica no bloco Patrocinado e marcado na lista/mapa")
+        dest = banco.q1("SELECT cidade, uf FROM anuncios WHERE tipo='destaque'")
+        checa(dest["cidade"] == 2400208 and dest["uf"] == "RN", "destaque usa a cidade do próprio posto")
 
         # --- moderação
         s, j, _ = await adm.get("/api/admin/precos")

@@ -7,14 +7,15 @@ export interface Marca { id: string; lat: number; lng: number; titulo: string; t
 const NS = "http://www.w3.org/2000/svg";
 // Bomba de combustível (Material Icons, Apache 2.0) dentro de um pino na cor do preço.
 const BOMBA = "M19.77 7.23l.01-.01-3.72-3.72L15 4.56l2.11 2.11c-.94.36-1.61 1.26-1.61 2.33 0 1.38 1.12 2.5 2.5 2.5.36 0 .69-.08 1-.21v7.21c0 .55-.45 1-1 1s-1-.45-1-1V14c0-1.1-.9-2-2-2h-1V5c0-1.1-.9-2-2-2H6c-1.1 0-2 .9-2 2v16h10v-7.5h1.5v5c0 1.38 1.12 2.5 2.5 2.5s2.5-1.12 2.5-2.5V9c0-.69-.28-1.32-.73-1.77zM12 10H6V5h6v5zm6 0c-.55 0-1-.45-1-1s.45-1 1-1 1 .45 1 1-.45 1-1 1z";
-function iconeBomba(cor: string, grande: boolean): L.DivIcon {
-  const w = grande ? 34 : 28, h = Math.round(w * 46 / 36);
+function iconeBomba(cor: string, raio: number): L.DivIcon {
+  const destaque = raio >= 11; // posto patrocinado: pino maior com borda âmbar
+  const w = destaque ? 42 : raio >= 9 ? 34 : 28, h = Math.round(w * 46 / 36);
   const svg = document.createElementNS(NS, "svg");
   svg.setAttribute("viewBox", "0 0 36 46"); svg.setAttribute("width", String(w)); svg.setAttribute("height", String(h));
   svg.setAttribute("aria-hidden", "true");
   const pin = document.createElementNS(NS, "path");
   pin.setAttribute("d", "M18 1.5C9 1.5 1.5 8.6 1.5 17.4 1.5 29.6 18 44.5 18 44.5S34.5 29.6 34.5 17.4C34.5 8.6 27 1.5 18 1.5z");
-  pin.setAttribute("fill", cor); pin.setAttribute("stroke", "#ffffff"); pin.setAttribute("stroke-width", "2.5");
+  pin.setAttribute("fill", cor); pin.setAttribute("stroke", destaque ? "#F5B324" : "#ffffff"); pin.setAttribute("stroke-width", destaque ? "3.5" : "2.5");
   const g = document.createElementNS(NS, "g"); g.setAttribute("transform", "translate(7.2 6.4) scale(0.9)");
   const bomba = document.createElementNS(NS, "path"); bomba.setAttribute("d", BOMBA); bomba.setAttribute("fill", "#ffffff");
   g.appendChild(bomba); svg.append(pin, g);
@@ -49,7 +50,7 @@ function criar(caixa: HTMLElement, lat: number, lng: number, zoom = 13) {
       camadaMarcas.clearLayers(); porId.clear();
       lista.forEach((p) => {
         // passar o mouse: nome e preço; tocar/clicar: detalhes com "Ver posto"
-        const c = L.marker([p.lat, p.lng], { icon: iconeBomba(p.cor, (p.raio || 7) >= 9), title: p.titulo, riseOnHover: true }).addTo(camadaMarcas);
+        const c = L.marker([p.lat, p.lng], { icon: iconeBomba(p.cor, p.raio || 7), title: p.titulo, riseOnHover: true, zIndexOffset: (p.raio || 7) >= 11 ? 500 : 0 }).addTo(camadaMarcas);
         c.bindTooltip(p.dica || p.titulo, { direction: "top", className: "dica-posto" });
         c.bindPopup(popup(p.titulo, p.texto, aoClicar ? () => aoClicar(p.id) : undefined));
         porId.set(p.id, c);

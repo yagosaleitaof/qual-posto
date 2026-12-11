@@ -2,7 +2,9 @@
 import { get, post } from "../api";
 import { add, aviso, botao, campo, cartao, dataBr, el, entrada, limpar, litro, ocupado, reduzirFoto, seletor } from "../dom";
 import { ir } from "../estado";
-import { cabecalho } from "../ui";
+import { buscaCidade, cabecalho } from "../ui";
+
+const UFS = "AC AL AM AP BA CE DF ES GO MA MG MS MT PA PB PE PI PR RJ RN RO RR RS SC SE SP TO".split(" ");
 
 interface Resumo {
   usuarios: number; novos_7d: number; postos: number; postos_verificados: number; pendentes: number; precos_hoje: number; suspeitos: number; cidades_hoje: number;
@@ -80,40 +82,98 @@ async function precos(c: HTMLElement): Promise<void> {
   c.appendChild(box);
 }
 
-async function anuncios(c: HTMLElement): Promise<void> {
+interface AnuncioAdm { id: number; tipo: string; titulo: string; texto: string; link: string; posto: number | null; posto_nome: string | null;
+  uf: string | null; cidade: number | null; cidade_nome: string | null; inicio: string | null; fim: string | null; ativo: number; peso: number;
+  anunciante: string; imagem_url: string; formato: string; lugar: string; ordem: number; telas: string; vistas: number | null; cliques: number | null }
+
+// Dois tipos: "Posto em destaque" (assinatura: o posto fica sempre no bloco Patrocinado da cidade dele)
+// e "Anúncio de marca" (logo/banner de qualquer empresa, nas telas como num blog, para Brasil, estado ou cidade).
+async function anuncios(c: HTMLElement, editar?: AnuncioAdm): Promise<void> {
   limpar(c);
-  const r = await get<{ itens: { id: number; tipo: string; titulo: string; texto: string; link: string; posto: number | null; uf: string | null; cidade: number | null; inicio: string | null; fim: string | null; ativo: number; peso: number; anunciante: string; imagem_url: string; vistas: number | null; cliques: number | null }[] }>("/api/admin/anuncios");
-  const f = cartao(el("h2", null, "Novo anúncio"));
-  const tipo = seletor([["banner", "Banner (imagem ou texto, com link)"], ["destaque", "Destaque de posto (bloco Patrocinado)"]]);
-  const titulo = entrada("text", { maxlength: 60 }); const texto = entrada("text", { maxlength: 160 });
-  const linkI = entrada("url", { placeholder: "https://…" }); const anunciante = entrada("text", { maxlength: 80 });
-  const busca = entrada("search", { placeholder: "Posto: nome ou CNPJ" }); const sug = el("div", "sugestoes"); let postoId: number | null = null;
+  const r = await get<{ itens: AnuncioAdm[] }>("/api/admin/anuncios");
+  const ed = editar;
+  const f = cartao(el("h2", null, ed ? "Editar anúncio" : "Novo anúncio"));
+  const tipo = seletor([["destaque", "⭐ Posto em destaque (assinatura do posto)"], ["banner", "🏷️ Anúncio de marca (logo de qualquer empresa)"]], ed?.tipo || "banner");
+  const titulo = entrada("text", { maxlength: 60, placeholder: "Nome que aparece (ex.: Arte do Sabor)" });
+  const texto = entrada("text", { maxlength: 160, placeholder: "Frase curta (ex.: Bolos e salgados por encomenda)" });
+  const linkI = entrada("url", { placeholder: "https://… (site, Instagram ou link do WhatsApp)" });
+  const anunciante = entrada("text", { maxlength: 80, placeholder: "Quem paga (só você vê)" });
+  const busca = entrada("search", { placeholder: "Posto: nome ou CNPJ" }); const sug = el("div", "sugestoes"); let postoId: number | null = ed?.posto ?? null;
+  if (ed?.posto_nome) busca.value = ed.posto_nome;
   busca.addEventListener("input", async () => {
     if (busca.value.length < 3) return;
     const p = await get<{ itens: { id: number; nome: string; cidade: string; uf: string }[] }>("/api/admin/postos?q=" + encodeURIComponent(busca.value));
-    limpar(sug); p.itens.forEach((x) => sug.appendChild(botao(`${x.nome} · ${x.cidade}/${x.uf}`, "sug", () => { postoId = x.id; busca.value = x.nome; limpar(sug); })));
+    limpar(sug); p.itens.forEach((x) => sug.appendChild(botao(`${x.nome} · ${x.cidade}/${x.uf}`, "sug", () => { postoId = x.id; busca.value = `${x.nome} · ${x.cidade}/${x.uf}`; limpar(sug); })));
   });
-  const uf = entrada("text", { maxlength: 2, placeholder: "UF (vazio = Brasil)" }); const cidade = entrada("text", { inputmode: "numeric", placeholder: "Código IBGE da cidade (opcional)" });
-  const ini = entrada("date"); const fim = entrada("date"); const peso = entrada("number", { min: 1, max: 10, value: 1 });
+  // área do anúncio de marca: Brasil, um estado ou uma cidade (escolhida na lista, sem digitar código)
+  const area = seletor([["br", "Brasil inteiro"], ["uf", "Um estado"], ["cidade", "Uma cidade"]], ed?.cidade ? "cidade" : ed?.uf ? "uf" : "br");
+  const uf = seletor([["", "UF"], ...UFS.map((u) => [u, u] as [string, string])], ed?.uf || "");
+  let cidade: { ibge: number; nome: string; uf: string } | null = ed?.cidade ? { ibge: ed.cidade, nome: ed.cidade_nome || "", uf: ed.uf || "" } : null;
+  const cidadeEsc = el("div", "dica", cidade ? `Escolhida: ${cidade.nome}/${cidade.uf}` : "Nenhuma cidade escolhida");
+  const buscaCid = buscaCidade((x) => { cidade = x; cidadeEsc.textContent = `Escolhida: ${x.nome}/${x.uf}`; }, "Buscar cidade (ex.: Baixa do Meio)");
+  const ini = entrada("date"); const fim = entrada("date"); const peso = entrada("number", { min: 1, max: 10, value: 5 });
+  if (ed) {
+    titulo.value = ed.titulo || ""; texto.value = ed.texto || ""; linkI.value = ed.link || ""; anunciante.value = ed.anunciante || "";
+    ini.value = ed.inicio || ""; fim.value = ed.fim || ""; peso.value = String(ed.peso || 5);
+  }
   const img = entrada("file", { accept: "image/*" });
-  const bt = botao("Salvar anúncio", "bt", async () => {
+  // posição e telas do anúncio de marca
+  const lugar = seletor([["lista", "Entre os postos"], ["topo", "No topo, antes dos postos"], ["lateral", "Na lateral (computador; no celular vai para o fim)"],
+    ["fim", "No fim da lista"]], ed?.lugar || "lista");
+  const ordem = entrada("number", { min: 1, max: 50, value: ed?.ordem || 3 });
+  const linhaOrdem = campo("Depois de qual posto (nº)", ordem, "Ex.: 3 = entre o 3º e o 4º posto. Se a cidade tiver menos postos, vai para o fim.");
+  const telasSel = new Set((ed?.telas || "lista,posto,ranking,rota").split(","));
+  const telas = add(el("div", "chat-opcoes"), ...([["lista", "Lista de postos"], ["posto", "Página do posto"], ["ranking", "Ranking"], ["rota", "Viagem"]] as [string, string][]).map(([k, t]) => {
+    const cb = entrada("checkbox", {}); cb.checked = telasSel.has(k);
+    cb.addEventListener("change", () => { if (cb.checked) telasSel.add(k); else telasSel.delete(k); });
+    return add(el("label", "chk"), cb, " " + t);
+  }));
+  const bt = botao(ed ? "Salvar alterações" : "Salvar anúncio", "bt", async () => {
     ocupado(bt, true);
     try {
       const a = img.files?.[0];
-      const r2 = await post<{ mensagem: string }>("/api/admin/anuncio", { tipo: tipo.value, titulo: titulo.value, texto: texto.value, link: linkI.value, anunciante: anunciante.value,
-        posto: postoId, uf: uf.value, cidade: cidade.value, inicio: ini.value, fim: fim.value, peso: peso.value, imagem: a ? await reduzirFoto(a, 1200, 0.9) : null });
+      const marca = tipo.value === "banner";
+      if (!marca && !postoId) throw new Error("Escolha o posto na lista.");
+      if (marca && area.value === "uf" && !uf.value) throw new Error("Escolha a UF.");
+      if (marca && area.value === "cidade" && !cidade) throw new Error("Escolha a cidade na lista.");
+      const r2 = await post<{ mensagem: string }>("/api/admin/anuncio", { id: ed?.id, tipo: tipo.value, titulo: titulo.value, texto: texto.value,
+        link: linkI.value, anunciante: anunciante.value, posto: marca ? null : postoId, ativo: ed ? !!ed.ativo : true,
+        uf: marca ? (area.value === "uf" ? uf.value : area.value === "cidade" ? cidade!.uf : "") : "",
+        cidade: marca && area.value === "cidade" ? cidade!.ibge : "",
+        inicio: ini.value, fim: fim.value, peso: peso.value, lugar: lugar.value, ordem: ordem.value, telas: [...telasSel].join(","),
+        imagem: a ? await reduzirFoto(a, 1200, 0.9) : null });
       aviso(r2.mensagem); anuncios(c);
     } catch (e) { aviso((e as Error).message, true); } finally { ocupado(bt, false); }
   });
-  add(f, campo("Tipo", tipo), campo("Título", titulo), campo("Texto", texto), campo("Link (https)", linkI, "Vazio no destaque: leva à página do posto."),
-    campo("Anunciante", anunciante), add(el("div", "busca"), busca, sug), add(el("div", "duas"), campo("UF", uf), campo("Cidade (IBGE)", cidade)),
-    add(el("div", "duas"), campo("Início", ini), campo("Fim", fim)), campo("Peso (1-10, chance de aparecer)", peso), campo("Imagem (banner 1200×400)", img), bt);
+  const blocoPosto = add(el("div"), el("p", "dica", "O posto fica sempre no bloco “Patrocinado” da cidade dele, com pino maior no mapa, enquanto a assinatura vale. Link vazio leva à página do posto."),
+    campo("Posto", add(el("div", "busca"), busca, sug)));
+  const linhaUf = campo("UF", uf); const linhaCid = add(el("div"), buscaCid, cidadeEsc);
+  const blocoMarca = add(el("div"), el("p", "dica", "Aparece como num blog: na lista de postos, na página do posto, no ranking e na viagem. Envie a logo (quadrada) ou um banner largo (1200×400)."),
+    campo("Onde aparece", area), linhaUf, linhaCid, campo("Posição na tela", lugar), linhaOrdem, campo("Em quais telas", telas),
+    campo("Peso (1-10, desempate quando dois anúncios pedem o mesmo lugar)", peso), campo("Logo ou banner", img));
+  const trocar = () => {
+    const marca = tipo.value === "banner";
+    blocoPosto.hidden = marca; blocoMarca.hidden = !marca;
+    linhaUf.hidden = area.value !== "uf"; linhaCid.hidden = area.value !== "cidade"; linhaOrdem.hidden = lugar.value !== "lista";
+  };
+  tipo.addEventListener("change", trocar); area.addEventListener("change", trocar); lugar.addEventListener("change", trocar); trocar();
+  add(f, campo("Tipo", tipo), blocoPosto, campo("Nome / título", titulo), campo("Texto", texto), campo("Link (https)", linkI), campo("Anunciante", anunciante),
+    blocoMarca, add(el("div", "duas"), campo("Início", ini), campo("Fim", fim)), bt, ed ? botao("Cancelar edição", "bt2", () => anuncios(c)) : null);
   c.appendChild(f);
   const l = cartao(el("h2", null, "Anúncios"));
-  r.itens.forEach((a) => l.appendChild(add(el("div", "linha-adm"), add(el("div", null), el("b", null, `${a.tipo === "banner" ? "🖼️" : "⭐"} ${a.titulo || "(sem título)"} ${a.ativo ? "" : "· pausado"}`),
-    el("div", "dica", `${a.anunciante || ""} · ${a.uf || "Brasil"}${a.cidade ? " · cidade " + a.cidade : ""} · ${a.inicio || "…"} a ${a.fim || "…"} · ${a.vistas || 0} vistas · ${a.cliques || 0} cliques`)),
-  add(el("div", "duas"), botao(a.ativo ? "Pausar" : "Ativar", "mini", async () => { await post("/api/admin/anuncio", { ...a, ativo: !a.ativo, imagem: null }); anuncios(c); }),
-    botao("Apagar", "mini perigo", async () => { if (confirm("Apagar este anúncio?")) { await post("/api/admin/anuncio", { apagar: a.id }); anuncios(c); } })))));
+  if (!r.itens.length) l.appendChild(el("p", "dica", "Nenhum anúncio ainda."));
+  r.itens.forEach((a) => {
+    const pos: Record<string, string> = { topo: "topo", lista: `depois do ${a.ordem}º posto`, lateral: "lateral", fim: "fim" };
+    const onde = a.tipo === "destaque" ? `posto ${a.posto_nome || a.posto} · ${a.cidade_nome || ""}/${a.uf || ""}`
+      : `${a.cidade ? `${a.cidade_nome}/${a.uf}` : a.uf || "Brasil"} · ${pos[a.lugar] || "lista"} · ${(a.telas || "").replace(/,/g, ", ")}`;
+    l.appendChild(add(el("div", "linha-adm"),
+      add(el("div", "linha-adm-txt"), a.imagem_url ? el("img", "mini-logo", null, { src: a.imagem_url, alt: "" }) : null,
+        add(el("div"), el("b", null, `${a.tipo === "banner" ? "🏷️" : "⭐"} ${a.titulo || a.posto_nome || "(sem título)"} ${a.ativo ? "" : "· pausado"}`),
+          el("div", "dica", `${a.anunciante || "—"} · ${onde} · ${a.inicio || "…"} a ${a.fim || "…"} · ${a.vistas || 0} vistas · ${a.cliques || 0} cliques`))),
+      add(el("div", "duas"), botao("Editar", "mini", () => { anuncios(c, a); window.scrollTo(0, 0); }),
+        botao(a.ativo ? "Pausar" : "Ativar", "mini", async () => { await post("/api/admin/anuncio", { ...a, ativo: !a.ativo, imagem: null }); anuncios(c); }),
+        botao("Apagar", "mini perigo", async () => { if (confirm("Apagar este anúncio?")) { await post("/api/admin/anuncio", { apagar: a.id }); anuncios(c); } }))));
+  });
   c.appendChild(l);
 }
 

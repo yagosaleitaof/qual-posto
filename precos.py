@@ -46,22 +46,34 @@ def selo(r):
 
 def atuais(ids, produto, hoje=None, dias=JANELA_DIAS, dias_anp=JANELA_ANP):
     """Preço vigente de cada posto: {posto: linha}."""
+    return atuais_varios(ids, (produto,), hoje, dias, dias_anp)[produto]
+
+
+def atuais_varios(ids, produtos, hoje=None, dias=JANELA_DIAS, dias_anp=JANELA_ANP):
+    """Preço vigente de cada posto para vários combustíveis numa consulta só: {produto: {posto: linha}}.
+    Vale o mais recente; no mesmo dia, posto > usuário > ANP. Preço de usuário/posto só até `dias`; ANP até `dias_anp`."""
+    out = {p: {} for p in produtos}
     if not ids:
-        return {}
+        return out
     hoje = hoje or _hoje()
     limite = (hoje - timedelta(days=dias)).isoformat()
     desde = (hoje - timedelta(days=max(dias, dias_anp if dias >= JANELA_DIAS else dias))).isoformat()
-    out = {}
+    marcas = ",".join("?" * len(produtos))
     for i in range(0, len(ids), 500):
         parte = ids[i:i + 500]
-        rs = banco.q(f"SELECT * FROM precos WHERE produto=? AND dia>=? AND dia<=? AND status='ok' AND posto IN "
-                     f"({','.join('?' * len(parte))})", produto, desde, hoje.isoformat(), *parte)
+        # só o mais recente de cada posto/combustível/fonte (a ANP tem 1 ano de semanas: trazer tudo deixava cidade grande lenta)
+        # (no SQLite, com MAX() as outras colunas vêm da linha do maior dia; índice ix_preco_ppfd)
+        rs = banco.q(f"SELECT p.*, MAX(dia) AS _ult FROM precos p WHERE produto IN ({marcas}) AND dia>=? AND dia<=? AND status='ok' "
+                     f"AND posto IN ({','.join('?' * len(parte))}) GROUP BY posto, produto, fonte",
+                     *produtos, desde, hoje.isoformat(), *parte)
         for r in rs:
+            r.pop("_ult", None)
             if r["fonte"] != "anp" and r["dia"] < limite:
                 continue
-            a = out.get(r["posto"])
+            o = out[r["produto"]]
+            a = o.get(r["posto"])
             if not a or (r["dia"], PRIORIDADE[r["fonte"]]) > (a["dia"], PRIORIDADE[a["fonte"]]):
-                out[r["posto"]] = r
+                o[r["posto"]] = r
     return out
 
 
@@ -149,7 +161,7 @@ def listar_tudo(ibge, hoje=None, contar_aparicao=True):
     c = cidade_info(ibge)
     postos = banco.q("SELECT * FROM postos WHERE cidade=? AND ativo=1", c["ibge"])
     ids = [p["id"] for p in postos]
-    por = {pr: atuais(ids, pr, hoje) for pr in ORDEM_LISTA}
+    por = atuais_varios(ids, ORDEM_LISTA, hoje)
     mostrar = [pr for pr in ORDEM_LISTA if pr != "gnv" or por["gnv"]]
     nt = notas(ids)
     itens = []
@@ -190,7 +202,7 @@ def listar_tudo(ibge, hoje=None, contar_aparicao=True):
                                             if ultima else "Ainda não há preço informado nesta cidade. Seja o primeiro a informar."),
             "produtos": resumo, "postos": itens, "total": len(itens),
             "com_preco": sum(1 for x in itens if x["ultimo"]),
-            "patrocinados": anuncios.destaques(c, itens, hoje), "banners": anuncios.banners(c, hoje)}
+            "patrocinados": anuncios.destaques(c, itens, hoje), "banners": anuncios.para_tela(c, "lista", hoje)}
 
 
 def media_estado(uf, produto, hoje=None):

@@ -11,6 +11,7 @@ import { portal } from "./telas/portal";
 import { posto } from "./telas/posto";
 import { rota } from "./telas/rota";
 import { aplicarTema } from "./tema";
+import { faixaAnuncios } from "./ui";
 import { faixaInstalar, iniciarInstalar } from "./instalar";
 import { boasVindas, precisaBoasVindas } from "./boasvindas";
 
@@ -31,7 +32,7 @@ function montar(): HTMLElement {
   const main = el("main", null, null, { id: "conteudo" });
   const baixo = el("nav", "nav-baixo", null, { "aria-label": "Atalhos" });
   NAV.forEach(([r, i, t]) => baixo.appendChild(add(link("", "#/" + r, r === "informar" ? "fab" : ""), el("span", "ic", i), el("span", null, t))));
-  const rod = add(el("footer", "rodape"), el("p", null, `${E.pub?.site || ""}: catálogo gratuito de preços de combustível. Confira o preço no posto antes de abastecer.`),
+  const rod = add(el("footer", "rodape"), el("p", null, `${E.pub?.site || ""} é um catálogo gratuito de preços de combustível. Confira o preço no posto antes de abastecer.`),
     add(el("p", null), link("Como funciona", "#/sobre"), " · ", link("Para postos", "#/portal"), " · ", link("📣 Anuncie aqui", "#/anuncie"), " · ", link("Termos", "/termos"), " · ",
       link("Privacidade", "/privacidade"), " · ", link("Cookies", "/cookies")),
     E.pub?.visitas ? el("p", "contador-pub", `👀 ${E.pub.visitas.toLocaleString("pt-BR")} visitas nos últimos 30 dias`) : null);
@@ -72,10 +73,10 @@ async function rotear(main: HTMLElement): Promise<void> {
     switch (r) {
       case "": await pesquisa(main); faixaInstalar(main); break;
       case "cidade": await pesquisa(main, Number(partes[1])); faixaInstalar(main); break;
-      case "posto": await posto(main, Number(partes[1])); break;
+      case "posto": await posto(main, Number(partes[1])); faixaAnuncios(main, "posto"); break;
       case "informar": await informar(main, partes[1] ? Number(partes[1]) : undefined, partes[2] ? Number(partes[2]) : undefined); break;
-      case "rota": await rota(main); break;
-      case "ranking": await ranking(main); break;
+      case "rota": await rota(main); faixaAnuncios(main, "rota"); break;
+      case "ranking": await ranking(main); faixaAnuncios(main, "ranking"); break;
       case "conta": await conta(main); break;
       case "entrar": if (E.pub?.eu) ir(""); else entrar(main); break;
       case "portal": await portal(main); break;

@@ -126,3 +126,20 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 ## v20
 - Anuncie aqui em formato de chat (`abrirChatAnuncie`): perguntas uma a uma, no fim Turnstile e envio para `/api/anuncie`. O cartão do fim da lista abre o chat sem sair da página.
 - Contador público no rodapé ("N visitas nos últimos 30 dias") só quando passa de `CONTADOR_MINIMO` (padrão 300).
+
+## v21 (revisão geral)
+- `precos.atuais_varios`: uma consulta para todos os combustíveis, só o último preço de cada posto/combustível/fonte (GROUP BY + MAX(dia)) com índice `ix_preco_ppfd`. Cidade com 2.000 postos: 0,83 s → 0,19 s.
+- Tarefas em segundo plano guardam referência (`_segundo_plano`).
+- Contador só conta a abertura do endereço "/" (documento), não rotas inventadas por robôs.
+- Mapa recarrega no máximo uma vez esperando localização (antes podia recarregar para sempre).
+- Tela Informar não conta "aparição" para anunciantes (`contar=0`).
+- Imports sem uso removidos.
+
+## v22 — anúncios em dois tipos
+- **Posto em destaque** (`tipo=destaque`): assinatura do posto; a cidade vem do posto; aparece sempre no bloco Patrocinado (até 6, ordem sorteada), marcado "⭐ Patrocinado" na lista e com pino maior (borda âmbar) no mapa.
+- **Anúncio de marca** (`tipo=banner`): qualquer empresa; área Brasil/UF/cidade (cidade escolhida pela busca; o servidor aceita código IBGE ou nome+UF — corrigia o erro `invalid literal for int()`); imagem quadrada vira `formato=logo` (400×400), larga vira banner (1200×400). Aparece na lista, na página do posto, no ranking e na viagem (`GET /api/anuncios`, `ui.faixaAnuncios`).
+- Admin: formulário muda conforme o tipo, botão Editar, nome da cidade/posto na lista.
+
+## v23 — posição dos anúncios de marca
+- Colunas `lugar` (topo · lista · lateral · fim), `ordem` (entre os postos: depois do nº) e `telas` (lista, posto, ranking, rota). `anuncios.para_tela(c, tela)`: um anúncio por lugar (peso sorteia quando dois disputam o mesmo lugar); sem nenhum, Fin.AI no fim.
+- Lista: topo antes dos postos, "lista" entre os cartões, lateral numa coluna fixa no computador (no celular vai para o fim), fim depois do último posto. Outras telas: topo logo abaixo do título, o resto no fim.

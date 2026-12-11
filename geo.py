@@ -7,8 +7,6 @@ Privacidade: para fora só vão endereço de posto, CNPJ de posto e coordenadas 
 import asyncio
 import logging
 import re
-import time
-from datetime import timedelta
 
 import banco
 import config

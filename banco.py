@@ -22,6 +22,7 @@ CREATE TABLE IF NOT EXISTS precos (id INTEGER PRIMARY KEY, posto INTEGER, produt
   contesta INTEGER DEFAULT 0);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_preco ON precos(posto, produto, dia, fonte);
 CREATE INDEX IF NOT EXISTS ix_preco_dia ON precos(dia);
+CREATE INDEX IF NOT EXISTS ix_preco_ppfd ON precos(posto, produto, fonte, dia);
 CREATE INDEX IF NOT EXISTS ix_preco_autor ON precos(autor);
 CREATE TABLE IF NOT EXISTS votos (preco INTEGER, usuario INTEGER, voto INTEGER, criado REAL, PRIMARY KEY(preco, usuario));
 CREATE TABLE IF NOT EXISTS usuarios (id INTEGER PRIMARY KEY, email_h TEXT UNIQUE, criado REAL, ultimo REAL,
@@ -67,7 +68,9 @@ def abrir(caminho=None):
     _con.execute("PRAGMA foreign_keys=ON")
     _con.execute("PRAGMA busy_timeout=5000")
     _con.executescript(ESQUEMA)
-    for tabela, coluna, tipo in (("usuarios", "apelido", "TEXT"), ("usuarios", "oculto", "INTEGER DEFAULT 0")):
+    for tabela, coluna, tipo in (("usuarios", "apelido", "TEXT"), ("usuarios", "oculto", "INTEGER DEFAULT 0"),
+                                 ("anuncios", "formato", "TEXT DEFAULT 'largo'"), ("anuncios", "lugar", "TEXT DEFAULT 'lista'"),
+                                 ("anuncios", "ordem", "INTEGER DEFAULT 5"), ("anuncios", "telas", "TEXT DEFAULT 'lista,posto,ranking,rota'")):
         if coluna not in {r[1] for r in _con.execute(f"PRAGMA table_info({tabela})")}:
             _con.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
     _con.execute("CREATE UNIQUE INDEX IF NOT EXISTS ux_apelido ON usuarios(lower(apelido)) WHERE apelido IS NOT NULL")

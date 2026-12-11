@@ -228,13 +228,23 @@ async def pedir_codigo(req, s, c):
     return {"ok": True, "novo": novo, "mensagem": "Enviamos um código de 6 dígitos para o seu e-mail."}
 
 
+_tarefas_soltas = set()
+
+
+def _segundo_plano(coro):
+    """create_task guardando a referência (sem isso o Python pode descartar a tarefa no meio)."""
+    t = asyncio.create_task(coro)
+    _tarefas_soltas.add(t)
+    t.add_done_callback(_tarefas_soltas.discard)
+
+
 @api(escrita=True, lim=(15, 600))
 def entrar(req, s, c):
     from util import email_ok
     eh = contas.conferir_codigo(email_ok(c.get("email")), c.get("codigo"))
     email = email_ok(c.get("email"))
     u, novo = contas.entrar_usuario(eh, bool(c.get("aceito")))
-    asyncio.create_task(ranking.foto_gravatar(_http, u["id"], email))
+    _segundo_plano(ranking.foto_gravatar(_http, u["id"], email))
     tok = contas.criar_sessao("u", u["id"], req.headers.get("User-Agent", ""))
     banco.auditar(f"u:{u['id']}", "entrou_novo" if novo else "entrou")
     return _cookie(_json({"ok": True, "novo": novo}), "u", tok)
@@ -244,7 +254,7 @@ async def sair(req):
     if req.headers.get("X-QP") != "1":
         return _erro("Requisição inválida.", 403)
     resp = _json({"ok": True})
-    for tipo, nome in CK.items():
+    for nome in CK.values():
         if req.cookies.get(nome):
             contas.encerrar(req.cookies.get(nome))
             resp.del_cookie(nome, path="/", secure=True, httponly=True, samesite="Strict")
@@ -335,7 +345,8 @@ def cidade(req, s, _):
     geo.pedir_cidade(ibge)
     if req.query.get("produto") == "todos":
         return precos.listar_tudo(ibge)
-    return precos.listar_cidade(ibge, req.query.get("produto", "gasolina"))
+    # contar=0: a lista só serve para escolher o posto (tela Informar) e não conta como "vista" para os anunciantes
+    return precos.listar_cidade(ibge, req.query.get("produto", "gasolina"), contar_aparicao=req.query.get("contar") != "0")
 
 
 @api(lim=(120, 60))
@@ -660,6 +671,17 @@ def admin_preco(req, s, c):
     return portal.admin_preco(_quem(s), c.get("id"), c.get("acao"))
 
 
+@api()
+def anuncios_tela(req, s, _):
+    """Anúncios de marca para as outras telas (posto, ranking, viagem): os da cidade escolhida, senão os do Brasil."""
+    try:
+        c = precos.cidade_info(int(req.query.get("cidade") or 0)) if req.query.get("cidade") else None
+    except (ValueError, TypeError):
+        c = None
+    tela = req.query.get("tela") if req.query.get("tela") in anuncios.TELAS else "posto"
+    return {"itens": anuncios.para_tela(c, tela)}
+
+
 @api("a")
 def admin_anuncios(req, s, _):
     return {"itens": anuncios.listar()}
@@ -766,7 +788,8 @@ async def estatico(req):
     nome, tipo = ESTATICOS.get(req.path, ESTATICOS["/"] if not req.path.startswith(("/api", "/img")) else (None, None))
     if not nome:
         raise web.HTTPNotFound()
-    if nome == "index.html" and req.method == "GET":
+    # conta só a abertura do site (endereço "/"), não as rotas inventadas por robôs que caem no index
+    if nome == "index.html" and req.method == "GET" and req.path == "/" and req.headers.get("Sec-Fetch-Dest", "document") == "document":
         try:
             contar_acesso(req)
         except Exception as e:  # noqa: BLE001
@@ -853,7 +876,7 @@ def criar_app(http=None, com_tarefas=True):
                      ("/api/meus", meus), ("/api/eu/aparelhos", eu_aparelhos), ("/api/ranking", ranking_ver), ("/api/portal", portal_painel), ("/api/admin/estado", admin_estado),
                      ("/api/admin/resumo", admin_resumo), ("/api/admin/precos", admin_precos), ("/api/admin/anuncios", admin_anuncios),
                      ("/api/admin/auditoria", admin_auditoria), ("/api/admin/postos", admin_postos), ("/api/interno/cidade", interno),
-                     ("/api/admin/acessos", admin_acessos), ("/api/admin/anuncie", admin_anuncie)]:
+                     ("/api/admin/acessos", admin_acessos), ("/api/anuncios", anuncios_tela), ("/api/admin/anuncie", admin_anuncie)]:
         r.add_get(rota_, f)
     for rota_, f in [("/api/entrar/codigo", pedir_codigo), ("/api/entrar", entrar), ("/api/sair", sair), ("/api/eu/apagar", eu_apagar),
                      ("/api/eu/cidade", eu_cidade), ("/api/eu/foto", eu_foto), ("/api/eu/aparelhos/sair", eu_aparelhos_sair), ("/api/eu/apelido", eu_apelido), ("/api/clique", clique), ("/api/rota", rota), ("/api/informar", informar),

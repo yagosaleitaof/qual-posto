@@ -28,7 +28,7 @@ export async function informar(main: HTMLElement, ibge?: number, postoId?: numbe
   async function escolherPosto(ib: number): Promise<void> {
     limpar(passo).appendChild(carregando());
     let d: ListaCidade;
-    try { d = await get<ListaCidade>(`/api/cidade/${ib}?produto=${E.produto}`); } catch (e) { limpar(passo).appendChild(vazio("😕", (e as Error).message)); return; }
+    try { d = await get<ListaCidade>(`/api/cidade/${ib}?produto=${E.produto}&contar=0`); } catch (e) { limpar(passo).appendChild(vazio("😕", (e as Error).message)); return; }
     if (postoId) { const p = d.postos.find((x) => x.id === postoId); if (p) { metodo(p, d); return; } }
     limpar(passo);
     add(passo, add(el("div", "cartao-cab"), el("h2", null, `2. Posto em ${d.cidade.nome}/${d.cidade.uf}`), botao("Trocar cidade", "mini", escolherCidade)));

@@ -87,13 +87,33 @@ export function cartaoPosto(p: PostoLista, ir: (id: number) => void, menor: numb
   return add(c, esq, dir);
 }
 
+// Anúncio de marca: banner largo (imagem inteira) ou logo com nome e texto, como num blog. Sempre marcado "Anúncio".
 export function banner(a: Anuncio): HTMLElement {
   const ext = !a.link.startsWith("/") || a.link.startsWith("/r/");
-  const l = link("", a.link, "banner", ext && !a.link.startsWith("/#"));
-  if (a.imagem) l.appendChild(el("img", null, null, { src: a.imagem, alt: a.titulo, loading: "lazy" }));
-  else add(l, el("b", null, a.titulo), el("span", null, a.texto));
-  l.appendChild(el("span", "tag patro", "Patrocinado"));
+  const largo = a.imagem && a.formato !== "logo";
+  const l = link("", a.link, "banner" + (largo ? " largo" : " marca"), ext && !a.link.startsWith("/#"));
+  if (largo) l.appendChild(el("img", null, null, { src: a.imagem, alt: a.titulo || "Anúncio", loading: "lazy" }));
+  else {
+    add(l, a.imagem ? el("img", "logo", null, { src: a.imagem, alt: "", loading: "lazy" }) : el("span", "logo vazio", (a.titulo || "?").slice(0, 1)),
+      add(el("span", "marca-txt"), el("b", null, a.titulo), a.texto ? el("span", null, a.texto) : null));
+  }
+  l.appendChild(el("span", "tag patro", "Anúncio"));
   return l;
+}
+
+// Anúncios de marca das outras telas (posto, ranking, viagem): "topo" entra logo depois do título; os outros, no fim.
+export function faixaAnuncios(destino: HTMLElement, tela: string): void {
+  const cid = E.cidade?.ibge;
+  get<{ itens: Anuncio[] }>(`/api/anuncios?tela=${tela}${cid ? "&cidade=" + cid : ""}`).then((r) => {
+    const fim = el("div", "faixa-anuncios");
+    r.itens.forEach((a) => {
+      if (a.lugar === "topo") {
+        const ref = destino.querySelector(".cab")?.nextSibling || destino.firstChild?.nextSibling || null;
+        destino.insertBefore(add(el("div", "faixa-anuncios"), banner(a)), ref);
+      } else fim.appendChild(banner(a));
+    });
+    if (fim.childNodes.length) destino.appendChild(fim);
+  }).catch(() => undefined);
 }
 
 // gráfico de linha simples (SVG) — sem biblioteca
@@ -142,13 +162,13 @@ export function cabecalho(titulo: string, sub?: string, ...acoes: HTMLElement[])
 
 // Cartão com todos os combustíveis do posto: nome, valor e data um abaixo do outro; "não informado" quando falta.
 export function cartaoPostoTudo(p: PostoTudo, ir: (id: number) => void, resumo: ResumoComb[], cidade?: string, pos?: number): HTMLElement {
-  const c = el("article", "posto tudo" + (p.anuncio ? " patro" : ""), null, { tabindex: "0" });
+  const c = el("article", "posto tudo" + (p.anuncio || p.destaque ? " patro" : ""), null, { tabindex: "0" });
   c.addEventListener("click", () => ir(p.id));
   c.addEventListener("keydown", (e) => { if (e.key === "Enter") ir(p.id); });
   const t = add(el("div", "p-nome"), pos ? el("span", "pos", String(pos)) : null, p.nome);
   if (p.verificado) t.appendChild(el("span", "ok", "✔", { title: "Posto verificado", "aria-label": "Posto verificado" }));
   const sub = el("div", "p-sub");
-  if (p.anuncio) sub.appendChild(el("span", "tag patro", "Patrocinado"));
+  if (p.anuncio || p.destaque) sub.appendChild(el("span", "tag patro", "⭐ Patrocinado"));
   if (p.nota) sub.appendChild(el("span", "tag nota", estrelas(p.nota) + ` (${p.avaliacoes})`));
   const grade = el("div", "comb-grade");
   resumo.forEach((r) => {

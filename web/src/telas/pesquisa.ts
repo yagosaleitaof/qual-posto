@@ -25,6 +25,7 @@ export async function pesquisa(main: HTMLElement, ibgeRota?: number): Promise<vo
   }
 
   let modo: "lista" | "mapa" = (preferencia("modo") as "lista" | "mapa") || "lista";
+  let reabriu = false;
   async function carregar(): Promise<void> {
     limpar(resultado).appendChild(carregando());
     let d: ListaTudo;
@@ -62,8 +63,8 @@ export async function pesquisa(main: HTMLElement, ibgeRota?: number): Promise<vo
         const linhas = d.produtos.map((r) => { const v = p.combustiveis[r.produto]; return `${r.nome}: ${v ? litro(v.preco) + " (" + quando(v.dias, v.dia) + ")" : "não informado"}`; });
         return { id: String(p.id), lat: p.lat as number, lng: p.lng as number, titulo: p.nome,
           texto: linhas.join("\n") + `\n${p.endereco}` + (p.geo_aprox ? "\n(local aproximado)" : ""),
-          cor: g ? corPreco(g.preco, gas?.menor ?? null, maior) : p.ultimo ? "#64748b" : "#94a3b8", raio: g ? 9 : 7,
-          dica: `${p.nome} · ` + (g ? `Gasolina ${litro(g.preco)}` : (() => { const r = d.produtos.find((x) => p.combustiveis[x.produto]);
+          cor: g ? corPreco(g.preco, gas?.menor ?? null, maior) : p.ultimo ? "#64748b" : "#94a3b8", raio: p.destaque ? 11 : g ? 9 : 7,
+          dica: (p.destaque ? "⭐ " : "") + `${p.nome} · ` + (g ? `Gasolina ${litro(g.preco)}` : (() => { const r = d.produtos.find((x) => p.combustiveis[x.produto]);
             return r ? `${r.nome} ${litro(p.combustiveis[r.produto]!.preco)}` : "sem preço"; })()) };
       });
       m.marcas(marc, (id) => ir("posto/" + id));
@@ -71,20 +72,31 @@ export async function pesquisa(main: HTMLElement, ibgeRota?: number): Promise<vo
       const faltam = d.postos.length - todos.length;
       resultado.appendChild(el("p", "dica", (marc.length ? "Toque num ponto para ver o posto. Cor = preço da gasolina comum; cinza = sem preço de gasolina. " : "") +
         (faltam ? `${faltam} posto(s) ainda sem localização: o site está buscando pelo endereço; abra de novo em instantes.` : "")));
-      if (faltam) setTimeout(() => { if (document.body.contains(caixa)) void carregar(); }, 20000);
+      // recarrega uma vez só (a busca de endereço roda no servidor); sem isso, posto sem local nenhum recarregava para sempre
+      if (faltam && !reabriu) { reabriu = true; setTimeout(() => { if (document.body.contains(caixa)) void carregar(); }, 20000); }
       return;
     }
     if (!d.com_preco) resultado.appendChild(vazio("⛽", "Ainda não há preço informado nesta cidade.",
       botao("Seja o primeiro a informar", "bt", () => ir("informar/" + d.cidade.ibge))));
+    // anúncios de marca no lugar escolhido no painel: topo, entre os postos (depois do nº), lateral ou fim
+    const ads = d.banners;
+    const doLugar = (l: string) => ads.filter((a) => (a.lugar || "lista") === l);
     const lista = el("div", "lista");
+    doLugar("topo").forEach((a) => lista.appendChild(banner(a)));
+    const entre = doLugar("lista");
     d.postos.forEach((p, i) => {
       lista.appendChild(cartaoPostoTudo(p, (id) => ir("posto/" + id), d.produtos, d.cidade.nome, i + 1));
-      if (i === 4 && d.banners[0]) lista.appendChild(banner(d.banners[0]));
+      entre.filter((a) => (a.ordem || 5) === i + 1).forEach((a) => lista.appendChild(banner(a)));
     });
-    resultado.appendChild(lista);
+    entre.filter((a) => (a.ordem || 5) > d.postos.length).forEach((a) => lista.appendChild(banner(a)));
+    doLugar("fim").forEach((a) => lista.appendChild(banner(a)));
+    const lateral = doLugar("lateral");
+    if (lateral.length) {
+      const aside = add(el("aside", "lateral-anuncios", null, { "aria-label": "Anúncios" }), ...lateral.map((a) => banner(a)));
+      resultado.appendChild(add(el("div", "com-lateral"), lista, aside));
+    } else resultado.appendChild(lista);
     const refs = d.produtos.filter((r) => r.ref);
-    if (refs.length) resultado.appendChild(el("p", "dica", "“ref. ≈” = " + refs[0].ref!.texto.replace(/^média/, "média") + " (só referência, não é o preço do posto)."));
-    d.banners.slice(d.postos.length > 4 ? 1 : 0).forEach((b) => resultado.appendChild(banner(b)));
+    if (refs.length) resultado.appendChild(el("p", "dica", "“ref. ≈” = " + refs[0].ref!.texto + " (só referência, não é o preço do posto)."));
     resultado.appendChild(chamadaAnuncie());
     resultado.appendChild(add(el("div", "cta"), el("p", null, "Viu um preço diferente? Ajude quem vem depois."),
       botao("+ Informar preço", "bt", () => ir("informar/" + d.cidade.ibge))));
