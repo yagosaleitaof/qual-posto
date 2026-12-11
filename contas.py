@@ -19,7 +19,7 @@ import config
 import externo
 from util import email_h
 
-SESSAO_DIAS = {"u": 90, "p": 30, "a": 1}
+SESSAO_DIAS = {"u": 90, "p": 30, "a": 1, "ad": 30}  # ad = aparelho confiável do admin (pula o código por 30 dias)
 SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32}
 TERMOS_VERSAO = "2026-12"
 FRACAS = {"12345678", "123456789", "1234567890", "senha123", "senha1234", "password", "qwerty123", "abcd1234", "11111111",

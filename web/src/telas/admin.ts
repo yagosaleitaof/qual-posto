@@ -14,7 +14,7 @@ interface Resumo {
 
 export async function admin(main: HTMLElement): Promise<void> {
   limpar(main);
-  let est: { configurado: boolean; dentro: boolean };
+  let est: { configurado: boolean; dentro: boolean; lembrado?: boolean };
   try { est = await get("/api/admin/estado"); } catch (e) { aviso((e as Error).message, true); ir(""); return; }
   if (!est.dentro) { entrarAdmin(main, est.configurado); return; }
   let r: Resumo;
@@ -34,6 +34,8 @@ export async function admin(main: HTMLElement): Promise<void> {
     abas.appendChild(b);
   });
   add(main, abas, corpo);
+  if (est.lembrado) main.appendChild(add(el("p", "dica"), "Este aparelho está lembrado: o painel não pede o código aqui por 30 dias. ",
+    botao("Esquecer este aparelho", "mini", async () => { await post("/api/admin/esquecer", {}); aviso("Pronto: o próximo acesso pede o código."); ir(""); })));
   (abas.firstChild as HTMLButtonElement).click();
 }
 
@@ -48,9 +50,12 @@ async function entrarAdmin(main: HTMLElement, configurado: boolean): Promise<voi
       el("p", "dica", "Chave: " + r.segredo.replace(/(.{4})/g, "$1 ")));
   }
   const cod = entrada("text", { inputmode: "numeric", maxlength: 6, placeholder: "000000", class: "codigo" });
-  add(box, campo("Código do autenticador", cod), botao("Entrar", "bt", async () => {
-    try { await post("/api/admin/entrar", { codigo: cod.value }); admin(main); } catch (e) { aviso((e as Error).message, true); }
-  }));
+  const lembrar = entrada("checkbox", {}); lembrar.checked = true;
+  add(box, campo("Código do autenticador", cod),
+    add(el("label", "chk"), lembrar, " Lembrar este aparelho por 30 dias (não pedir o código de novo aqui)"),
+    botao("Entrar", "bt", async () => {
+      try { await post("/api/admin/entrar", { codigo: cod.value, lembrar: lembrar.checked }); admin(main); } catch (e) { aviso((e as Error).message, true); }
+    }));
 }
 
 function pendentes(c: HTMLElement, r: Resumo): void {

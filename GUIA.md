@@ -143,3 +143,6 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 ## v23 — posição dos anúncios de marca
 - Colunas `lugar` (topo · lista · lateral · fim), `ordem` (entre os postos: depois do nº) e `telas` (lista, posto, ranking, rota). `anuncios.para_tela(c, tela)`: um anúncio por lugar (peso sorteia quando dois disputam o mesmo lugar); sem nenhum, Fin.AI no fim.
 - Lista: topo antes dos postos, "lista" entre os cartões, lateral numa coluna fixa no computador (no celular vai para o fim), fim depois do último posto. Outras telas: topo logo abaixo do título, o resto no fim.
+
+## v24
+- Admin: "Lembrar este aparelho por 30 dias" (sessão `ad`, cookie `__Host-qpad`, prazo fixo de 30 dias contado do código). `admin/estado` reabre o painel direto quando o aparelho lembrado é da mesma conta (auditado como `admin_entrou_aparelho_lembrado`). "Esquecer este aparelho" (`/api/admin/esquecer`). Sair da conta também esquece.

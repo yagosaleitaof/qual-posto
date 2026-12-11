@@ -6,7 +6,7 @@ Segurança (leia antes de mexer)
 - Escrita exige o cabeçalho X-QP e Origin do próprio site (anti-CSRF), corpo JSON pequeno e validado.
 - Limites por IP, por conta e por ação; erros genéricos (nada de detalhe interno para fora).
 - Cabeçalhos: CSP sem script inline, HSTS, nosniff, sem frame, Permissions-Policy mínima.
-- Painel do administrador: e-mail da lista ADMIN_EMAILS + código do app autenticador; sai sozinho após 30 min parado."""
+- Painel do administrador: e-mail da lista ADMIN_EMAILS + código do app autenticador; sai sozinho após 30 min parado; aparelho lembrado reabre sem o código por 30 dias."""
 import asyncio
 import hashlib
 import json
@@ -36,7 +36,7 @@ from util import PRODUTOS, hoje, texto
 log = logging.getLogger("qp")
 logging.getLogger("aiohttp.access").setLevel(logging.WARNING)  # não registra IPs nem caminhos
 PASTA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "estatico")
-CK = {"u": "__Host-qp", "p": "__Host-qpp", "a": "__Host-qpa"}
+CK = {"u": "__Host-qp", "p": "__Host-qpp", "a": "__Host-qpa", "ad": "__Host-qpad"}
 _janelas = defaultdict(deque)
 _http = None
 ESTATICOS = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "application/javascript"),
@@ -568,9 +568,30 @@ def _admin_ok(req):
 
 @api("u")
 def admin_estado(req, s, _):
+    """Já dentro, ou entra direto se este aparelho foi lembrado (código conferido aqui nos últimos 30 dias,
+    pela mesma conta). O aparelho lembrado só vale junto com o login normal da conta de admin."""
     if not _admin_ok(req):
         raise ValueError("Sem acesso.")
-    return {"configurado": bool(banco.ajuste("admin_totp")), "dentro": bool(_sessao(req, "a"))}
+    est = {"configurado": bool(banco.ajuste("admin_totp")), "dentro": bool(_sessao(req, "a")), "lembrado": False}
+    ap = _sessao(req, "ad")
+    if ap and ap["ref"] == s["ref"]:
+        est["lembrado"] = True
+        if not est["dentro"]:
+            tok = contas.criar_sessao("a", s["ref"], req.headers.get("User-Agent", ""), 1)
+            banco.auditar(f"u:{s['ref']}", "admin_entrou_aparelho_lembrado")
+            return _cookie(_json({**est, "dentro": True}), "a", tok)
+    return est
+
+
+@api("u", escrita=True)
+def admin_esquecer(req, s, _):
+    """Esquece este aparelho: o próximo acesso ao painel volta a pedir o código."""
+    resp = _json({"ok": True})
+    for tipo in ("ad", "a"):
+        if req.cookies.get(CK[tipo]):
+            contas.encerrar(req.cookies.get(CK[tipo]))
+            resp.del_cookie(CK[tipo], path="/", secure=True, httponly=True, samesite="Strict")
+    return resp
 
 
 @api("u", escrita=True, lim=(5, 900))
@@ -598,7 +619,10 @@ def admin_entrar(req, s, c):
         banco.ajuste_set("admin_totp_ult", str(passo))
     tok = contas.criar_sessao("a", s["ref"], req.headers.get("User-Agent", ""), 1)
     banco.auditar(f"u:{s['ref']}", "admin_entrou")
-    return _cookie(_json({"ok": True}), "a", tok)
+    resp = _cookie(_json({"ok": True}), "a", tok)
+    if c.get("lembrar"):  # pula o código neste aparelho por 30 dias
+        _cookie(resp, "ad", contas.criar_sessao("ad", s["ref"], req.headers.get("User-Agent", ""), 1))
+    return resp
 
 
 def _quem(s):
@@ -887,7 +911,8 @@ def criar_app(http=None, com_tarefas=True):
                      ("/api/portal/precos", portal_precos), ("/api/portal/dados", portal_dados), ("/api/portal/senha", portal_senha),
                      ("/api/portal/destaque", portal_destaque), ("/api/admin/entrar", admin_entrar), ("/api/admin/conta", admin_conta),
                      ("/api/admin/preco", admin_preco), ("/api/admin/anuncio", admin_anuncio),
-                     ("/api/anuncie", anuncie), ("/api/admin/anuncie/status", admin_anuncie_status)]:
+                     ("/api/anuncie", anuncie), ("/api/admin/anuncie/status", admin_anuncie_status),
+                     ("/api/admin/esquecer", admin_esquecer)]:
         r.add_post(rota_, f)
     r.add_get("/r/{id:\\d+}", redirecionar)
     r.add_get("/img/a/{nome}", img_anuncio)

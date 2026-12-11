@@ -428,8 +428,8 @@ async def principal():
         s, j, _ = await adm.post("/api/admin/entrar", {})
         seg = j["segredo"]
         checa(j["qr"].startswith("data:image/svg+xml"), "admin: QR do autenticador")
-        s, j, _ = await adm.post("/api/admin/entrar", {"codigo": contas.totp_codigo(seg, int(time.time() // 30))})
-        checa(s == 200 and "__Host-qpa" in adm.ck, "admin entrou com o código do autenticador")
+        s, j, _ = await adm.post("/api/admin/entrar", {"codigo": contas.totp_codigo(seg, int(time.time() // 30)), "lembrar": True})
+        checa(s == 200 and "__Host-qpa" in adm.ck and "__Host-qpad" in adm.ck, "admin entrou com o código do autenticador (aparelho lembrado)")
         s, j, _ = await adm.post("/api/admin/entrar", {"codigo": contas.totp_codigo(seg, int(time.time() // 30))})
         checa(s == 400, "o mesmo código do autenticador não serve duas vezes")
         s, j, _ = await adm.get("/api/admin/resumo")
@@ -437,6 +437,19 @@ async def principal():
         s, j, _ = await adm.post("/api/admin/conta", {"id": j["contas"][0]["id"], "acao": "aprovar"})
         checa(s == 200, "admin aprova o posto")
         checa(banco.q1("SELECT conta FROM postos WHERE id=?", A)["conta"], "posto marcado como verificado")
+        banco.ex("DELETE FROM sessoes WHERE tipo='a'")  # painel fechou (30 min parado)
+        s, j, _ = await adm.get("/api/admin/estado")
+        checa(s == 200 and j["dentro"] and j["lembrado"], "aparelho lembrado: volta ao painel sem pedir o código")
+        s, j, _ = await adm.get("/api/admin/resumo")
+        checa(s == 200, "painel abre direto no aparelho lembrado")
+        s, j, _ = await a.get("/api/admin/estado")
+        checa(s == 400, "aparelho lembrado não vale para outra conta")
+        s, j, _ = await adm.post("/api/admin/esquecer", {})
+        banco.ex("DELETE FROM sessoes WHERE tipo='a'")
+        s, j, _ = await adm.get("/api/admin/estado")
+        checa(s == 200 and not j["dentro"] and not j["lembrado"], "esquecer o aparelho: volta a pedir o código")
+        s, j, _ = await adm.post("/api/admin/entrar", {"codigo": contas.totp_codigo(seg, int(time.time() // 30) + 1)})
+        checa(s == 200, "admin entra de novo com o código")
 
         # --- anuncie aqui + contador de acessos
         import config as _cf
