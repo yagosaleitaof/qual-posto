@@ -35,6 +35,9 @@ export function abrirChatAnuncie(): void {
   document.body.appendChild(painel);
   chatAberto = painel;
   painel.addEventListener("keydown", (e) => { if (e.key === "Escape") fechar(); });
+  // trocou de tela: fecha (senão o chat ficava aberto por cima do ranking, da viagem etc.)
+  const aoNavegar = () => { if (!location.hash.startsWith("#/anuncie")) { fechar(); window.removeEventListener("hashchange", aoNavegar); } };
+  window.addEventListener("hashchange", aoNavegar);
 
   const fala = (txt: string, minha = false) => { msgs.appendChild(el("div", "bolha" + (minha ? " minha" : ""), txt)); msgs.scrollTop = msgs.scrollHeight; };
   const pergunta = (txt: string, ok: (v: string) => void, op: { opcoes?: [string, string][]; pular?: boolean; dica?: string; validar?: (v: string) => string; valor?: string; longo?: boolean } = {}) => {

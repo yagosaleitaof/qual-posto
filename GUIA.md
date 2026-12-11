@@ -154,3 +154,7 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 ## v26
 - Alerta de preço na tela da cidade ("🔔 Avisar quando baixar"): combustível + valor (sugere o menor − R$ 0,10), cria o alerta e pede a notificação; sem login leva a `#/entrar/cidade/<ibge>` e volta. Aviso para iPhone (só com o app instalado).
 - Responsivo: `main` 1080 px; lista com anúncios até 1640 px; colunas laterais de 210 px e só a que tem anúncio aparece (`so-esq`/`so-dir`); lista vira 2 colunas quando ela mesma passa de 1000 px (container query); `.duas` empilha abaixo de 420 px. Conferido em 360, 768, 1024, 1366 e 1920 px sem rolagem lateral.
+
+## v27 — responsivo no site todo
+- Varredura automática (servidor de teste + navegador) em todas as telas — início, cidade, mapa, posto, informar, viagem, ranking, conta, entrar, portal, anuncie, sobre, termos, privacidade e as 6 abas do admin — em 360, 768, 1024, 1366 e 1920 px: nenhuma rolagem lateral.
+- Corrigido: campos de foto escondidos empurravam a tela (Informar); abas do admin e chips de combustível quebram linha; chat de anúncio fecha ao trocar de tela; classe `.comb` da lista conflitava com a da página do posto (lista usa `.cel-comb`); cartões lado a lado com a mesma altura, botões no rodapé e células de combustível alinhadas (5 por linha quando cabe); `html, body { overflow-x: clip }`.

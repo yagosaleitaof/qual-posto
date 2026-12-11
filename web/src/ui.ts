@@ -166,7 +166,7 @@ export function cartaoPostoTudo(p: PostoTudo, ir: (id: number) => void, resumo: 
   const grade = el("div", "comb-grade");
   resumo.forEach((r) => {
     const v = p.combustiveis[r.produto];
-    const cel = el("div", "comb" + (v ? "" : " vazio") + (v && r.menor !== null && v.preco <= r.menor + 0.0001 ? " menor" : ""));
+    const cel = el("div", "cel-comb" + (v ? "" : " vazio") + (v && r.menor !== null && v.preco <= r.menor + 0.0001 ? " menor" : ""));
     cel.appendChild(el("div", "comb-nome", r.nome));
     if (v) {
       add(cel, el("div", "comb-preco", litro(v.preco)),
