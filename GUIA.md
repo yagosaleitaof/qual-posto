@@ -163,3 +163,6 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 - `convites.py` + tabela `convites` (posto, email, telefone, contador, status novo·convidado·abriu·cadastrou·sair, canal, token).
 - Admin › Convites: importa a planilha gerada na VM (`contatos_postos_RN*.csv`), filtra por cidade/situação e esconde prováveis contadores (contato repetido em 3+ postos ou e-mail de escritório). Botões: WhatsApp (só celular; texto pronto com o link do posto), Ligar (fixo), E-mail (mailto), Carta para imprimir com QR (`#/admin/carta/<posto>`), Copiar link. Texto do convite editável (fica no navegador).
 - `/c/<token>`: marca "abriu" e abre o cadastro do portal com o CNPJ preenchido (`#/portal/cadastro/<token>`, `GET /api/convite?t=`). `/c/<token>/sair`: para de convidar. Cadastro no portal marca "cadastrou".
+
+## v29
+- Convites: botão "Gmail" abre o Gmail no navegador já com destinatário, assunto e texto (o mailto não abria nada sem programa de e-mail). "Baixar lista para envio automático": CSV (posto, cidade, e-mail, assunto, mensagem) dos não convidados com e-mail e sem contador, para o Apps Script enviar pelo Gmail; opção de marcar como convidados (canal email-auto).

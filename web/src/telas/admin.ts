@@ -240,6 +240,8 @@ const TXT_PADRAO = "Olá, equipe do {posto}! Sou o Yago, de Assú, criador do Qu
   "O {posto} já aparece lá. Com um cadastro grátis, vocês mesmos informam o preço (quando mudar), ganham o selo de posto verificado e aparecem no mapa " +
   "e na rota de quem procura onde abastecer. Cadastro em 2 minutos: {link}\n\nPeguei este contato no cadastro público do CNPJ. Se não quiser mais mensagens, é só responder \"sair\".";
 
+const ASSUNTO = (c: Convite) => `${c.nome} no Qual Posto? — preço oficial e divulgação grátis`;
+
 function textoConvite(c: Convite): string {
   let t = TXT_PADRAO;
   try { t = localStorage.getItem("qp-convite-txt") || TXT_PADRAO; } catch { /* sem armazenamento */ }
@@ -268,6 +270,23 @@ async function convitesTela(c: HTMLElement): Promise<void> {
   const det = add(el("details", "cartao"), el("summary", null, "✏️ Texto do convite e importar planilha"),
     el("p", "dica", "Use {posto}, {cidade} e {link}. O texto fica salvo neste navegador."), txt,
     el("p", "dica", "Planilha: o arquivo contatos_postos_RN_emails.csv (ou contatos_postos_RN.csv) gerado na VM."), add(el("div", "duas"), arq, btImp));
+  // envio automático por e-mail: baixa a lista (só quem tem e-mail, não convidado, sem contador) para o Apps Script
+  const btExp = botao("⬇️ Baixar lista para envio automático (e-mail)", "bt2", async () => {
+    const r = await get<{ itens: Convite[] }>(`/api/admin/convites?uf=RN&status=novo&sem_contador=1&cidade=${encodeURIComponent(filtroCid.value)}`);
+    const lin = r.itens.filter((x) => x.email);
+    if (!lin.length) { aviso("Nenhum posto com e-mail para convidar nesse filtro.", true); return; }
+    const esc = (v: string) => `"${String(v).replace(/"/g, '""')}"`;
+    const csv = ["posto_id;posto;cidade;email;assunto;mensagem;enviado"].concat(lin.map((x) =>
+      [x.posto, x.nome, x.cidade, x.email, ASSUNTO(x), textoConvite(x), ""].map((v) => esc(String(v))).join(";"))).join("\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `convites-email-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+    if (confirm(`Lista com ${lin.length} postos baixada. Marcar esses postos como "convidado por e-mail"? (faça isso quando for rodar o envio)`)) {
+      for (const x of lin) await post("/api/admin/convites/marcar", { posto: x.posto, status: "convidado", canal: "email-auto" });
+      aviso("Marcados."); await carregar();
+    }
+  });
+  det.appendChild(add(el("div"), el("p", "dica", "Envio automático: baixe a lista, cole numa planilha do Google e rode o script do Apps Script (até ~90 por dia pelo seu Gmail)."), btExp));
   add(c, resumo, det, cartao(add(el("div", "duas"), filtroCid, filtroSt),
     add(el("label", "chk"), semCont, " Esconder contatos que parecem ser de contador (repetidos ou de escritório)"),
     botao("Filtrar", "bt2", () => carregar())), lista);
@@ -288,9 +307,10 @@ async function convitesTela(c: HTMLElement): Promise<void> {
       const bts = el("div", "duas-bts");
       if (cv.whats) bts.appendChild(link("💬 WhatsApp", `https://wa.me/55${cv.telefone}?text=${encodeURIComponent(textoConvite(cv))}`, "mini", true));
       else if (cv.telefone) bts.appendChild(link("📞 Ligar (fixo)", `tel:+55${cv.telefone}`, "mini"));
-      if (cv.email) bts.appendChild(link("✉️ E-mail", `mailto:${cv.email}?subject=${encodeURIComponent(`${cv.nome} no Qual Posto? — preço oficial e divulgação grátis`)}&body=${encodeURIComponent(textoConvite(cv))}`, "mini"));
+      // Gmail no navegador (o "mailto" não abre nada quando o computador não tem programa de e-mail)
+      if (cv.email) bts.appendChild(link("✉️ Gmail", `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(cv.email)}&su=${encodeURIComponent(ASSUNTO(cv))}&body=${encodeURIComponent(textoConvite(cv))}`, "mini", true));
       bts.appendChild(link("🖨️ Carta", `#/admin/carta/${cv.posto}`, "mini"));
-      bts.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => { if (!a.textContent?.includes("Carta")) void marcar(a.textContent?.includes("E-mail") ? "email" : "whatsapp"); }));
+      bts.querySelectorAll("a").forEach((a) => a.addEventListener("click", () => { if (!a.textContent?.includes("Carta")) void marcar(a.textContent?.includes("Gmail") ? "email" : "whatsapp"); }));
       const st = seletor([["novo", "Não convidado"], ["convidado", "Convidado"], ["abriu", "Abriu o link"], ["cadastrou", "Cadastrou"], ["sair", "Pediu para sair"]], cv.status);
       st.addEventListener("change", async () => { await post("/api/admin/convites/marcar", { posto: cv.posto, status: st.value }); aviso("Salvo."); });
       const lk = botao("Copiar link", "mini", async () => { try { await navigator.clipboard.writeText(cv.link); aviso("Link copiado."); } catch { aviso(cv.link); } });
