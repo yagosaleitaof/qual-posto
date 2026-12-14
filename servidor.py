@@ -13,6 +13,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import time
 from datetime import timedelta
 from collections import defaultdict, deque
@@ -32,7 +33,7 @@ import precos
 import push
 import ranking
 import termos
-from util import PRODUTOS, hoje, texto
+from util import PRODUTOS, hoje, texto, so_digitos
 
 log = logging.getLogger("qp")
 logging.getLogger("aiohttp.access").setLevel(logging.WARNING)  # não registra IPs nem caminhos
@@ -853,6 +854,23 @@ async def convite_abrir(req):
     raise web.HTTPFound(f"/#/portal/cadastro/{tok}" if cv else "/#/portal")
 
 
+async def convite_cnpj(req):
+    """Link do convite pelo CNPJ (/p/<cnpj>), usado no e-mail automático do Apps Script: cria o convite se faltar,
+    marca como aberto e leva ao cadastro do portal com o CNPJ preenchido."""
+    cnpj = so_digitos(req.match_info["cnpj"])
+    p = banco.q1("SELECT id FROM postos WHERE cnpj=? AND ativo=1", cnpj) if len(cnpj) == 14 else None
+    if not p:
+        raise web.HTTPFound("/#/portal")
+    cv = banco.q1("SELECT token FROM convites WHERE posto=?", p["id"])
+    if not cv:
+        tok = secrets.token_urlsafe(9)
+        banco.ex("INSERT INTO convites (posto, email, telefone, contador, status, canal, token, criado) VALUES (?,?,?,?,?,?,?,?)",
+                 p["id"], "", "", 0, "convidado", "email-auto", tok, time.time())
+        cv = {"token": tok}
+    convites.abrir(cv["token"])
+    raise web.HTTPFound(f"/#/portal/cadastro/{cv['token']}")
+
+
 async def convite_sair(req):
     tok = req.match_info["tok"]
     if re.fullmatch(r"[A-Za-z0-9_-]{8,20}", tok):
@@ -977,6 +995,7 @@ def criar_app(http=None, com_tarefas=True):
     r.add_get("/{nome:termos|privacidade|cookies}", pagina_texto)
     r.add_get("/c/{tok}/sair", convite_sair)
     r.add_get("/c/{tok}", convite_abrir)
+    r.add_get("/p/{cnpj}", convite_cnpj)
     r.add_get("/{tail:.*}", estatico)
 
     async def ligar(app_):

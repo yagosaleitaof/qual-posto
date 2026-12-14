@@ -166,3 +166,6 @@ Conferir nomes do `.env` sem mostrar valores: `sudo awk -F= '{print $1}' /opt/qu
 
 ## v29
 - Convites: botão "Gmail" abre o Gmail no navegador já com destinatário, assunto e texto (o mailto não abria nada sem programa de e-mail). "Baixar lista para envio automático": CSV (posto, cidade, e-mail, assunto, mensagem) dos não convidados com e-mail e sem contador, para o Apps Script enviar pelo Gmail; opção de marcar como convidados (canal email-auto).
+
+## v30
+- `/p/<cnpj>`: link de convite pelo CNPJ (e-mail automático do Apps Script). Cria o convite se faltar, marca "abriu" e abre o cadastro do portal com o CNPJ. `deploy/appscript/enviar_convites.gs` lê direto a planilha `contatos_postos_RN_emails.csv` (monta assunto e texto, pula prováveis contadores, cria a coluna "enviado", função `testarComigo`).

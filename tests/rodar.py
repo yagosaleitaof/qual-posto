@@ -615,6 +615,11 @@ async def principal():
         s, txt, _ = await a.get(f"/c/{tok}/sair")
         checa(s == 200 and "não vai mais receber" in txt and banco.q1("SELECT status FROM convites WHERE token=?", tok)["status"] == "sair",
               "link de sair funciona")
+        s, _, r = await a.get("/p/33444555000181")
+        checa(s == 302 and "/#/portal/cadastro/" in r.headers["Location"], "link pelo CNPJ (e-mail automático) leva ao cadastro")
+        s, _, r = await a.get(f"/p/{CNPJ_A}")
+        checa(s == 302 and banco.q1("SELECT status FROM convites WHERE posto=?", pid(CNPJ_A))["status"] == "abriu",
+              "posto sem convite importado: o link pelo CNPJ cria o convite e marca como aberto")
         s, j, _ = await adm.get(f"/api/admin/convites/carta?posto={dois[0]['posto']}")
         checa(s == 200 and j["qr"].startswith("data:image/svg+xml") and j["link"].endswith(tok), "carta com QR do convite")
 
